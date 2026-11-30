@@ -2,30 +2,41 @@
 
 Other apps call these functions; they never touch this app's models directly.
 
-Every status change goes through _transition(), which checks _ALLOWED and records an
-OrderStatusEvent (ORD-6). Callers lock the order row first (select_for_update), so two writers
-(e.g. the payment webhook and the expiry job) are serialised and only one of them wins.
+ORD-5 is the state machine in _ALLOWED. Every status change goes through _transition(), which
+checks it, records an OrderStatusEvent (ORD-6) and queues the customer's email (NTF-1). Callers
+lock the order row first (select_for_update), so two writers (e.g. the payment webhook and the
+expiry job) are serialised and only one of them wins.
+
+Payments-side effects of a transition (refunds, closing or settling Payments) are orchestrated
+by payments.services, which calls in here: orders never imports payments.
 """
 
 import logging
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Literal
+from datetime import datetime, timedelta
+from typing import Any, Literal
 
+from django.conf import settings
 from django.db import connection, transaction
+from django.urls import reverse
 from django.utils import timezone
 
 from apps.accounts import selectors as accounts_selectors
 from apps.catalog import selectors as catalog_selectors
 from apps.inventory import selectors as inventory_selectors
 from apps.inventory import services as inventory_services
+from apps.notifications import services as notifications
+from apps.orders import links, selectors
 from apps.orders.models import Order, OrderItem, OrderStatusEvent
 
 logger = logging.getLogger(__name__)
 
 Zone = Literal["dhaka", "outside"]
+# Who asks for a change. Customers (and guests through their order link) may only cancel an
+# order that awaits payment or confirmation (ORD-8); everything else is staff or the system.
+Actor = Literal["customer", "staff", "system"]
 
 # SHP-1 / SHP-2: flat rate by zone, free from ৳3,000 subtotal.
 SHIPPING_PAISA: dict[Zone, int] = {"dhaka": 6_000, "outside": 12_000}
@@ -35,12 +46,42 @@ COD_MAX_TOTAL_PAISA = 1_000_000
 
 EXPIRY_ACTOR = "system:expiry"
 
-# Allowed transitions so far. Phase 7 completes the ORD-5 state machine (packed, shipped, ...).
-_ALLOWED: dict[str, set[str]] = {
-    Order.Status.PENDING_PAYMENT: {Order.Status.PAID, Order.Status.EXPIRED},
-    Order.Status.PENDING_CONFIRMATION: {Order.Status.CONFIRMED, Order.Status.CANCELLED},
-    # Staff cancel a paid order; payments refunds it (PAY-8). packed → cancelled: Phase 7.
-    Order.Status.PAID: {Order.Status.CANCELLED},
+# ORD-9: a delivered order can be refunded for 7 days after delivery, not later.
+RETURN_WINDOW = timedelta(days=7)
+
+S = Order.Status
+# ORD-5, the whole state machine. Any transition not listed here raises InvalidTransition.
+_ALLOWED: dict[str, frozenset[str]] = {
+    # Online payment
+    S.PENDING_PAYMENT: frozenset({S.PAID, S.EXPIRED, S.CANCELLED}),
+    S.PAID: frozenset({S.PACKED, S.CANCELLED}),  # cancel: stock back, refund (PAY-8)
+    # Cash on delivery
+    S.PENDING_CONFIRMATION: frozenset({S.CONFIRMED, S.CANCELLED}),
+    S.CONFIRMED: frozenset({S.PACKED, S.CANCELLED}),  # cancel: stock back, nothing collected
+    # Shared
+    S.PACKED: frozenset({S.SHIPPED, S.CANCELLED}),
+    S.SHIPPED: frozenset({S.DELIVERED}),
+    S.DELIVERED: frozenset({S.REFUNDED}),  # within RETURN_WINDOW (ORD-9)
+    # Final states
+    S.EXPIRED: frozenset(),
+    S.CANCELLED: frozenset(),
+    S.REFUNDED: frozenset(),
+}
+# ORD-8: the only states a customer may cancel from. After that, only staff can cancel.
+CUSTOMER_CANCELLABLE = frozenset({S.PENDING_PAYMENT, S.PENDING_CONFIRMATION})
+# Cancelling from these gives back committed stock (restock); from the pending states the stock
+# is still only reserved (release).
+_COMMITTED_STOCK = frozenset({S.PAID, S.CONFIRMED, S.PACKED})
+# Cancelling an online order from these states means the customer paid: it's refunded.
+_PAID_STATES = frozenset({S.PAID, S.PACKED})
+
+# NTF-1: the email each transition sends (placing an order sends "order_placed"). Transitions
+# not listed here (packed, COD confirmed, delivered, expired) send nothing.
+_EMAILS: dict[str, str] = {
+    S.PAID: "payment_confirmed",
+    S.SHIPPED: "order_shipped",
+    S.CANCELLED: "order_cancelled",
+    S.REFUNDED: "order_refunded",
 }
 
 
@@ -61,8 +102,15 @@ class CodNotAvailable(Exception):
 
 
 class InvalidTransition(Exception):
-    def __init__(self, from_status: str, to_status: str) -> None:
-        super().__init__(f"Illegal order transition {from_status} -> {to_status}")
+    def __init__(self, from_status: str, to_status: str, why: str = "") -> None:
+        self.from_status = from_status
+        self.to_status = to_status
+        message = f"Illegal order transition {from_status} -> {to_status}"
+        super().__init__(f"{message}: {why}" if why else message)
+
+
+class ReturnWindowClosed(InvalidTransition):
+    """ORD-9: delivered → refunded more than 7 days after delivery."""
 
 
 @dataclass(frozen=True)
@@ -120,14 +168,61 @@ def _record(order: Order, *, from_status: str, actor: str, reason: str) -> None:
     )
 
 
+def can_transition(from_status: str, to_status: str) -> bool:
+    return to_status in _ALLOWED.get(from_status, frozenset())
+
+
 def _transition(order: Order, to_status: str, *, actor: str, reason: str) -> None:
-    """Move a LOCKED order to `to_status` and record it (ORD-6), or raise InvalidTransition."""
-    if to_status not in _ALLOWED.get(order.status, set()):
+    """Move a LOCKED order to `to_status`, record it (ORD-6) and queue its email (NTF-1).
+
+    Raises InvalidTransition (and changes nothing) unless ORD-5 allows the move.
+    """
+    if not can_transition(order.status, to_status):
         raise InvalidTransition(order.status, to_status)
     from_status = order.status
     order.status = to_status
     order.save(update_fields=["status", "updated_at"])
     _record(order, from_status=from_status, actor=actor, reason=reason)
+    template = _EMAILS.get(to_status)
+    if template is not None:
+        _email(order, template, from_status=from_status)
+
+
+def order_url(number: str) -> str:
+    """The order's page for whoever holds the link (guests included, ORD-8): absolute URL."""
+    path = reverse("order_pages:link", args=[links.make_token(number)])
+    return f"{settings.SITE_URL.rstrip('/')}{path}"
+
+
+def _email(order: Order, template: str, *, from_status: str) -> None:
+    """Queue `template` for the order's contact email; sent by Celery after commit (NTF-2).
+
+    The context is plain JSON (it travels through the broker): numbers, strings, lists.
+    """
+    lines = [
+        {
+            "product_name": item.product_name,
+            "sku": item.sku,
+            "quantity": item.quantity,
+            "line_total_paisa": item.line_total_paisa,
+        }
+        for item in order.items.order_by("pk")
+    ]
+    context: dict[str, Any] = {
+        "number": order.number,
+        "name": str((order.shipping_address or {}).get("name", "")),
+        "payment_method": order.payment_method,
+        "lines": lines,
+        "subtotal_paisa": order.subtotal_paisa,
+        "shipping_paisa": order.shipping_paisa,
+        "total_paisa": order.total_paisa,
+        "url": order_url(order.number),
+        # order_cancelled: the customer paid online, so the money is being refunded (PAY-8).
+        "refund": (
+            order.payment_method == Order.PaymentMethod.ONLINE and from_status in _PAID_STATES
+        ),
+    }
+    notifications.send_email(to=order.contact_email, template=template, context=context)
 
 
 def _locked(order_id: int) -> Order:
@@ -216,6 +311,7 @@ def place_order(
         )
     except inventory_services.InsufficientStock as exc:
         raise LinesUnavailable(exc.variant_ids) from exc
+    _email(order, "order_placed", from_status="")
     return order
 
 
@@ -249,15 +345,60 @@ def confirm_cod(*, order_id: int, actor: str) -> bool:
 
 
 @transaction.atomic
-def cancel_paid_order(*, order_id: int, actor: str, reason: str) -> None:
-    """Staff cancel a paid order: paid → cancelled, committed stock back on sale (ORD-5).
+def pack_order(*, order_id: int, actor: str) -> None:
+    """paid | confirmed → packed (staff). Raises InvalidTransition from any other status."""
+    _transition(_locked(order_id), S.PACKED, actor=actor, reason="packed")
 
-    Raises InvalidTransition unless the order is `paid`. The refund (PAY-8) is not done here:
-    payments.services.cancel_and_refund calls this, then refunds in the same transaction.
+
+@transaction.atomic
+def ship_order(*, order_id: int, actor: str) -> None:
+    """packed → shipped (staff); emails the customer."""
+    _transition(_locked(order_id), S.SHIPPED, actor=actor, reason="handed to the courier")
+
+
+@transaction.atomic
+def deliver_order(*, order_id: int, actor: str) -> None:
+    """shipped → delivered (staff). Starts the 7-day return window (ORD-9).
+
+    A COD order's cash is recorded by payments.services.deliver_order, which calls this.
+    """
+    _transition(_locked(order_id), S.DELIVERED, actor=actor, reason="delivered")
+
+
+@transaction.atomic
+def cancel_order(*, order_id: int, actor: str, reason: str, by: Actor) -> str:
+    """Cancel an order (ORD-5) and put its stock back. Returns the status it was cancelled from.
+
+    Customers may cancel only while it awaits payment or confirmation (ORD-8); staff may also
+    cancel paid, confirmed and packed orders. Reserved stock is released; stock already committed
+    (paid / confirmed) is restocked. Refunds and closing Payments are done by
+    payments.services.cancel_order, which calls this.
     """
     order = _locked(order_id)
-    _transition(order, Order.Status.CANCELLED, actor=actor, reason=reason)
-    inventory_services.restock(order_id=order.pk)
+    from_status = order.status
+    if by == "customer" and from_status not in CUSTOMER_CANCELLABLE:
+        raise InvalidTransition(from_status, S.CANCELLED, "only staff can cancel now")
+    _transition(order, S.CANCELLED, actor=actor, reason=reason)
+    if from_status in _COMMITTED_STOCK:
+        inventory_services.restock(order_id=order.pk)
+    else:
+        inventory_services.release(order_id=order.pk)
+    return from_status
+
+
+@transaction.atomic
+def refund_return(*, order_id: int, actor: str, reason: str, now: datetime | None = None) -> None:
+    """delivered → refunded (staff), only within 7 days of delivery (ORD-9).
+
+    Stock isn't put back: staff inspect returned goods and re-add them with a stock adjustment
+    (INV-4). The money is refunded by payments.services.refund_return, which calls this.
+    """
+    order = _locked(order_id)
+    if order.status == S.DELIVERED:
+        delivered = selectors.delivered_at(order.pk)
+        if delivered is None or (now or timezone.now()) > delivered + RETURN_WINDOW:
+            raise ReturnWindowClosed(order.status, S.REFUNDED, "the 7-day return window is over")
+    _transition(order, S.REFUNDED, actor=actor, reason=reason)
 
 
 @transaction.atomic

@@ -5,6 +5,35 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 7 — Order lifecycle + notifications
+
+#### Added
+- ORD-5: the whole state machine in `orders.services._ALLOWED` (packed, shipped, delivered, refunded, customer and
+  staff cancels); any other transition raises `InvalidTransition`. New services `pack_order`, `ship_order`,
+  `deliver_order`, `cancel_order` (releases reserved or restocks committed stock) and `refund_return`.
+- Money-side orchestration in `payments.services`: `cancel_order` (closes pending payments, refunds paid online
+  ones, PAY-8), `deliver_order` (a COD Payment succeeds on delivery) and `refund_return`. They lock payments before
+  the order, the same order as the webhook path.
+- ORD-7: `/orders/` (your orders, 20 per page), `/orders/<number>/` (items, totals, address, status history) and
+  "Order these items again" (reorder through the new `CartService.add_lines`, capped and reported like a merge).
+- ORD-8: customers cancel their own `pending_payment` / `pending_confirmation` orders; guests do it through a
+  signed link in their order emails (`/orders/link/<token>/`, never expires).
+- ORD-9: `delivered → refunded` only within 7 days of delivery (`ReturnWindowClosed`). Returned goods aren't
+  restocked automatically; a returned COD order's payment is recorded as cash handed back by staff.
+- NTF-1: emails "order placed" (online and COD), "payment received", "on its way", "cancelled" (says whether a
+  refund is coming) and "refund", queued after commit from the transition itself.
+- Order admin actions: confirm COD, pack, ship, deliver, cancel (refunds paid ones), refund a return. A stopgap until
+  the Phase 9 fulfilment view.
+- "Your orders" link on the account page.
+- 162 new tests (654 total), incl. the full 10×10 transition matrix with the email each transition sends, and a
+  concurrency test for a customer cancel racing the payment webhook.
+
+#### Changed
+- `payments.services.cancel_and_refund` and `orders.services.cancel_paid_order` are replaced by `cancel_order`;
+  staff can now cancel any order up to `packed`, not only paid ones. The admin action is now "Cancel selected
+  orders (refunds paid ones)".
+- `notifications.services.send_email` accepts any JSON-serialisable context (lists, numbers), not only strings.
+
 ### Phase 6 — Payments
 
 #### Added

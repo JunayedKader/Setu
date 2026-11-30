@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% load money %}
+{% block title %}Order {{ order.number }} · Setu{% endblock %}
+{% block content %}
+  <h1>Order {{ order.number }}</h1>
+  <p>Placed {{ order.created_at|date:"j M Y, H:i" }} · Status: <strong>{{ order.get_status_display }}</strong>
+    · {{ order.get_payment_method_display }}</p>
+
+  <h2>Items</h2>
+  <table>
+    <thead><tr><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Price</th><th scope="col">Total</th></tr></thead>
+    <tbody>
+      {% for item in items %}
+        <tr>
+          <td>{{ item.product_name }} ({{ item.sku }})</td>
+          <td>{{ item.quantity }}</td>
+          <td>{{ item.unit_price_paisa|taka }}</td>
+          <td>{{ item.line_total_paisa|taka }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p>Subtotal: {{ order.subtotal_paisa|taka }}<br>
+    Shipping: {% if order.shipping_paisa %}{{ order.shipping_paisa|taka }}{% else %}Free{% endif %}<br>
+    <strong>Total: {{ order.total_paisa|taka }}</strong></p>
+
+  <h2>Delivery address</h2>
+  <address>
+    {{ order.shipping_address.name }}<br>
+    {{ order.shipping_address.address_line }}<br>
+    {{ order.shipping_address.area }}, {{ order.shipping_address.district }}<br>
+    {{ order.contact_phone }}
+  </address>
+
+  <h2>Status history</h2>
+  {# ORD-6. Staff names and internal reasons stay in the admin. #}
+  <ol>
+    {% for event in events %}
+      <li><time datetime="{{ event.created_at|date:'c' }}">{{ event.created_at|date:"j M Y, H:i" }}</time>:
+        {{ event.get_to_status_display }}</li>
+    {% endfor %}
+  </ol>
+
+  {% if can_cancel %}
+    <form method="post" action="{{ cancel_url }}">
+      {% csrf_token %}
+      <button type="submit">Cancel this order</button>
+    </form>
+  {% endif %}
+  {% if reorder_url %}
+    <form method="post" action="{{ reorder_url }}">
+      {% csrf_token %}
+      <button type="submit">Order these items again</button>
+    </form>
+    <p><a href="{% url 'order_pages:list' %}">All your orders</a></p>
+  {% endif %}
+{% endblock %}

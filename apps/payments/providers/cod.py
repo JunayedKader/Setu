@@ -2,7 +2,8 @@
 
 There's no hosted page, no webhook and nothing to ask a provider about: the courier collects the
 cash. A COD order gets a pending Payment when it's placed; it's marked succeeded on delivery
-(ORD-5, Phase 7). The methods exist so COD fits the one PaymentProvider interface (PAY-1).
+(ORD-5, payments.services.deliver_order). The methods exist so COD fits the one
+PaymentProvider interface (PAY-1).
 """
 
 from collections.abc import Mapping

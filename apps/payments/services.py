@@ -135,7 +135,7 @@ def start_payment(*, order_id: int, provider: str | None = None) -> str:
 
 
 def record_cod_payment(*, order_id: int) -> None:
-    """A COD order's Payment, pending until the courier collects the cash (Phase 7)."""
+    """A COD order's Payment, pending until the courier collects the cash (deliver_order)."""
     _new_payment(order_id, CodProvider.name)
 
 
@@ -349,22 +349,79 @@ def refund_failed(*, payment_id: int, reason: str) -> None:
     )
 
 
-@transaction.atomic
-def cancel_and_refund(*, order_id: int, actor: str, reason: str) -> int:
-    """Staff cancel a paid order (stock back on sale) and refund it (PAY-8).
+# ---------------------------------------------------------------------------- order lifecycle
+# Transitions that touch money. Each one locks the order's payments FIRST and the order second
+# (inside orders.services), the same order as the webhook path (_apply locks a payment, then
+# mark_paid locks the order). Locking the other way round could deadlock with a webhook.
+def _lock_payments(order_id: int) -> list[Payment]:
+    return list(Payment.objects.select_for_update().filter(order_id=order_id).order_by("pk"))
 
-    Returns how many payments are being refunded. Raises orders_services.InvalidTransition
-    unless the order is paid.
+
+@transaction.atomic
+def cancel_order(
+    *, order_id: int, actor: str, reason: str, by: orders_services.Actor = "staff"
+) -> int:
+    """Cancel an order (ORD-5, ORD-8) and settle its payments. Returns how many are refunded.
+
+    Pending payments are closed as cancelled. Succeeded online payments are refunded through
+    their provider in a Celery task (PAY-8). Raises orders_services.InvalidTransition if the
+    order can't be cancelled from its status, or not by `by` (customers: ORD-8).
+
+    A customer paying on the provider's page while cancelling: the payment arrives for a
+    cancelled order and is refunded automatically (late-payment rule in _apply).
     """
-    orders_services.cancel_paid_order(order_id=order_id, actor=actor, reason=reason)
-    payment_ids = list(
-        Payment.objects.filter(order_id=order_id, status=Payment.Status.SUCCEEDED)
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
-    for payment_id in payment_ids:
-        request_refund(payment_id=payment_id, reason=f"order cancelled: {reason}")
-    return len(payment_ids)
+    payments = _lock_payments(order_id)
+    orders_services.cancel_order(order_id=order_id, actor=actor, reason=reason, by=by)
+    refunding = 0
+    for payment in payments:
+        if payment.status == Payment.Status.PENDING:
+            _set_status(payment, Payment.Status.CANCELLED)
+        elif payment.status == Payment.Status.SUCCEEDED and payment.provider in ONLINE:
+            request_refund(payment_id=payment.pk, reason=f"order cancelled: {reason}")
+            refunding += 1
+    return refunding
+
+
+@transaction.atomic
+def deliver_order(*, order_id: int, actor: str) -> None:
+    """shipped → delivered; for COD the courier collected the cash, so its Payment succeeds
+    (ORD-5: "payment recorded on delivery")."""
+    payments = _lock_payments(order_id)
+    orders_services.deliver_order(order_id=order_id, actor=actor)
+    for payment in payments:
+        if payment.provider == CodProvider.name and payment.status == Payment.Status.PENDING:
+            _set_status(payment, Payment.Status.SUCCEEDED)
+
+
+@transaction.atomic
+def refund_return(*, order_id: int, actor: str, reason: str, now: datetime | None = None) -> int:
+    """delivered → refunded within the return window (ORD-9). Returns how many payments are
+    refunded through a provider.
+
+    Online payments are refunded by the provider (Celery task). COD cash is handed back by staff
+    outside the system, so its Payment is marked refunded right away and the refund is recorded
+    as a PaymentEvent (owner decision). Raises orders_services.ReturnWindowClosed after 7 days,
+    InvalidTransition if the order isn't delivered.
+    """
+    payments = _lock_payments(order_id)
+    orders_services.refund_return(order_id=order_id, actor=actor, reason=reason, now=now)
+    refunding = 0
+    for payment in payments:
+        if payment.status != Payment.Status.SUCCEEDED:
+            continue
+        if payment.provider == CodProvider.name:
+            PaymentEvent.objects.create(
+                payment=payment,
+                provider=payment.provider,
+                provider_event_id=f"refund:cash:{payment.provider_txn_id}"[:MAX_ID_LENGTH],
+                signature_valid=True,
+                payload={"refund": "cash handed back by staff", "actor": actor, "reason": reason},
+            )
+            _set_status(payment, Payment.Status.REFUNDED)
+        else:
+            request_refund(payment_id=payment.pk, reason=f"returned: {reason}")
+            refunding += 1
+    return refunding
 
 
 # ---------------------------------------------------------------------------- PAY-7

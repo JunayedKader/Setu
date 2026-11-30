@@ -1,0 +1,11 @@
+{% load money %}{% autoescape off %}Hi {{ name }},
+
+We've received your payment of {{ total_paisa|taka }} for order {{ number }}. We'll email you again when it ships.
+
+{% include "emails/_order_summary.txt" %}
+Your order:
+
+{{ url }}
+
+— Setu
+{% endautoescape %}

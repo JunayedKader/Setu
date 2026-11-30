@@ -4,8 +4,11 @@ Other apps read through these functions; they never touch this app's models dire
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 
-from apps.orders.models import Order
+from django.db.models import Prefetch, QuerySet
+
+from apps.orders.models import Order, OrderItem, OrderStatusEvent
 
 
 @dataclass(frozen=True)
@@ -82,3 +85,40 @@ def order_summary(order_id: int) -> OrderSummary:
 def order_summary_by_number(number: str) -> OrderSummary | None:
     order = Order.objects.filter(number=number).first()
     return _summary(order) if order is not None else None
+
+
+def delivered_at(order_id: int) -> datetime | None:
+    """When the order was (last) marked delivered, from its status history (ORD-9)."""
+    return (
+        OrderStatusEvent.objects.filter(order_id=order_id, to_status=Order.Status.DELIVERED)
+        .order_by("-created_at", "-pk")
+        .values_list("created_at", flat=True)
+        .first()
+    )
+
+
+# ---------------------------------------------------------------------------- customer pages
+def customer_orders(user_id: int) -> QuerySet[Order]:
+    """ORD-7: a customer's orders, newest first (the list page paginates it)."""
+    return Order.objects.filter(user_id=user_id).order_by("-created_at", "-pk")
+
+
+def order_page(number: str) -> Order | None:
+    """One order with its lines and status history (ORD-6, ORD-7), in a fixed number of queries.
+
+    The caller decides who may see it (the owner, or whoever holds its signed link).
+    """
+    items = Prefetch("items", queryset=OrderItem.objects.order_by("pk"))
+    events = Prefetch(
+        "status_events", queryset=OrderStatusEvent.objects.order_by("created_at", "pk")
+    )
+    return Order.objects.filter(number=number).prefetch_related(items, events).first()
+
+
+def reorder_lines(order_id: int) -> list[tuple[int, int]]:
+    """(variant_id, quantity) of each line, for reorder (ORD-7)."""
+    return list(
+        OrderItem.objects.filter(order_id=order_id)
+        .order_by("pk")
+        .values_list("variant_id", "quantity")
+    )

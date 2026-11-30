@@ -1,4 +1,4 @@
-"""Django admin for catalog management (Phase 3; staff permissions and ADM-1 polish: Phase 8).
+"""Django admin for catalog management (Phase 3; staff permissions and ADM-1 polish: Phase 9).
 
 Stock is read-only here: it changes only through inventory (Inventory → Stock adjustments),
 which logs who changed it, by how much and why (INV-4).

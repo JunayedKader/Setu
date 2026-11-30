@@ -19,7 +19,7 @@ warning is shown exactly once: on the page (or response) that made the correctio
 from __future__ import annotations
 
 import enum
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
 
@@ -279,6 +279,41 @@ class CartService:
             price = current.added_price_paisa if current else snap.price_paisa
             lines[variant_id] = StoredLine(quantity=new_quantity, added_price_paisa=price)
             self.store.save(lines)
+
+    def add_lines(self, lines: Sequence[tuple[int, int]]) -> list[CartWarning]:
+        """Reorder (ORD-7): add (variant_id, quantity) lines at current prices and stock.
+
+        Unlike add(), nothing is refused: a correction the customer didn't ask for is reported
+        instead, as on merge (CRT-2). Unavailable or out-of-stock variants are skipped; a line
+        that would pass min(stock, 10) is capped. Returns the warnings.
+        """
+        warnings: list[CartWarning] = []
+        with transaction.atomic():
+            stored = self.store.load()
+            snapshots = catalog_selectors.variant_snapshots(vid for vid, _ in lines)
+            for vid, quantity in lines:
+                snap = snapshots.get(vid)
+                if snap is None or not snap.is_available:
+                    name = snap.product_name if snap else ""
+                    warnings.append(CartWarning(WarningKind.UNAVAILABLE, name))
+                    continue
+                if snap.stock < 1:
+                    warnings.append(CartWarning(WarningKind.OUT_OF_STOCK, snap.product_name))
+                    continue
+                current = stored.get(vid)
+                wanted = (current.quantity if current else 0) + quantity
+                limit = _limit(snap.stock)
+                if wanted > limit:
+                    kind = (
+                        WarningKind.REDUCED_TO_STOCK
+                        if snap.stock < MAX_PER_LINE
+                        else WarningKind.REDUCED_TO_LIMIT
+                    )
+                    warnings.append(CartWarning(kind, snap.product_name, quantity=limit))
+                price = current.added_price_paisa if current else snap.price_paisa
+                stored[vid] = StoredLine(quantity=min(wanted, limit), added_price_paisa=price)
+            self.store.save(stored)
+        return warnings
 
     def update(self, *, variant_id: int, quantity: int) -> None:
         """Set a line's quantity: 1 to min(stock, 10). Use remove() to take a line out."""

@@ -22,6 +22,8 @@ from apps.inventory import services as inventory_services
 from apps.inventory.models import StockReservation
 from apps.orders import services
 from apps.orders.models import Order
+from apps.payments import services as payment_services
+from apps.payments.providers import fake
 from tests import factories as f
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -120,6 +122,46 @@ def test_payment_and_expiry_racing_for_one_order_have_one_winner() -> None:
         assert isinstance(paid, services.InvalidTransition)
         assert expired is True
         assert (reservation.status, _stock(variant)) == ("released", 1)
+
+
+def test_customer_cancel_racing_the_payment_webhook_never_deadlocks() -> None:
+    """ORD-8 vs PAY-3. Cancel locks payments then the order, like the webhook does, so they
+    queue instead of deadlocking. Whoever goes first wins; a payment that lands on the
+    cancelled order is refunded (late-payment rule)."""
+    variant = f.VariantFactory.create(stock=1)
+    order = services.place_order(
+        lines=[(variant.pk, 1)], contact=CONTACT, shipping_address=ADDRESS, zone="dhaka"
+    )
+    payment = f.PaymentFactory.create(order=order, amount_paisa=order.total_paisa)
+    payload = {
+        "event_id": "evt-race",
+        "txn_id": payment.provider_txn_id,
+        "amount_paisa": payment.amount_paisa,
+        "status": "succeeded",
+    }
+
+    cancelled, webhook = _race(
+        lambda: payment_services.cancel_order(
+            order_id=order.pk, actor="customer", reason="r", by="customer"
+        ),
+        lambda: payment_services.handle_webhook(
+            provider="fake", payload=payload, signature=fake.sign(payload)
+        ),
+    )
+
+    order.refresh_from_db()
+    payment.refresh_from_db()
+    if order.status == Order.Status.PAID:
+        assert isinstance(cancelled, services.InvalidTransition), cancelled
+        assert webhook is payment_services.WebhookOutcome.PROCESSED
+        assert (payment.status, _stock(variant)) == ("succeeded", 0)
+    else:
+        assert order.status == Order.Status.CANCELLED
+        assert cancelled == 0, cancelled
+        assert webhook is payment_services.WebhookOutcome.NEEDS_REVIEW, webhook
+        assert order.needs_review
+        assert payment.status == "refunded"  # the refund task ran on commit (eager Celery)
+        assert _stock(variant) == 1
 
 
 def test_parallel_releases_give_stock_back_once() -> None:

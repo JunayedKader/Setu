@@ -1,0 +1,14 @@
+{% load money %}{% autoescape off %}Hi {{ name }},
+
+Your order {{ number }} has been cancelled.
+{% if refund %}
+We're refunding {{ total_paisa|taka }} to the account you paid with. Depending on your bank or wallet, it can take a few working days to arrive.
+{% else %}
+Nothing has been charged.
+{% endif %}
+Your order:
+
+{{ url }}
+
+— Setu
+{% endautoescape %}

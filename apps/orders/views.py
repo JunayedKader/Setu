@@ -10,14 +10,17 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
-from django.views.decorators.http import require_http_methods
+from django.urls import reverse
+from django.views.decorators.http import require_http_methods, require_POST
 
 from apps.accounts import selectors as accounts_selectors
 from apps.cart import services as cart_services
-from apps.orders import selectors, services
+from apps.orders import links, selectors, services
 from apps.orders.forms import (
     NEW_ADDRESS,
     CustomerAddressForm,
@@ -325,3 +328,114 @@ def placed(request: HttpRequest, number: str) -> HttpResponse:
     if order is None:
         raise Http404
     return render(request, "orders/placed.html", {"order": order})
+
+
+# ---------------------------------------------------------------------------- order pages
+# ORD-7: customers see their orders; ORD-8: customers and guests (through the signed link in
+# their order emails) cancel while the order awaits payment or confirmation. Order numbers are
+# guessable, so a page is shown only to the order's owner or to whoever holds its link.
+ORDERS_PER_PAGE = 20
+CANCEL_REASON = "cancelled by the customer"
+NOT_CANCELLABLE = "This order can no longer be cancelled. Please contact us if you need help."
+
+
+def _own_order(request: HttpRequest, number: str) -> Order:
+    order = selectors.order_page(number)
+    if order is None or order.user_id != request.user.pk:
+        raise Http404  # not "403": don't confirm that someone else's order exists
+    return order
+
+
+def _linked_order(token: str) -> Order:
+    number = links.number_from_token(token)
+    order = selectors.order_page(number) if number else None
+    if order is None:
+        raise Http404
+    return order
+
+
+def _detail(
+    request: HttpRequest, order: Order, *, cancel_url: str, reorder_url: str | None
+) -> HttpResponse:
+    return render(
+        request,
+        "orders/detail.html",
+        {
+            "order": order,
+            "items": order.items.all(),
+            "events": order.status_events.all(),
+            "can_cancel": order.status in services.CUSTOMER_CANCELLABLE,
+            "cancel_url": cancel_url,
+            "reorder_url": reorder_url,
+        },
+    )
+
+
+def _cancel(request: HttpRequest, order: Order, *, actor: str) -> None:
+    try:
+        payment_services.cancel_order(
+            order_id=order.pk, actor=actor, reason=CANCEL_REASON, by="customer"
+        )
+    except services.InvalidTransition:
+        messages.error(request, NOT_CANCELLABLE)
+    else:
+        messages.success(request, f"Order {order.number} is cancelled.")
+
+
+@login_required
+def order_list(request: HttpRequest) -> HttpResponse:
+    user_id = cast(int, request.user.pk)  # @login_required: a real, saved user
+    page = Paginator(selectors.customer_orders(user_id), ORDERS_PER_PAGE).get_page(
+        request.GET.get("page")
+    )
+    return render(request, "orders/list.html", {"page": page})
+
+
+@login_required
+def order_detail(request: HttpRequest, number: str) -> HttpResponse:
+    order = _own_order(request, number)
+    return _detail(
+        request,
+        order,
+        cancel_url=reverse("order_pages:cancel", args=[number]),
+        reorder_url=reverse("order_pages:reorder", args=[number]),
+    )
+
+
+@login_required
+@require_POST
+def order_cancel(request: HttpRequest, number: str) -> HttpResponse:
+    order = _own_order(request, number)
+    _cancel(request, order, actor="customer")
+    return redirect("order_pages:detail", number=number)
+
+
+@login_required
+@require_POST
+def reorder(request: HttpRequest, number: str) -> HttpResponse:
+    """ORD-7: copy the order's lines into the cart at current prices and stock."""
+    order = _own_order(request, number)
+    cart = cart_services.CartService.for_request(request)
+    warnings = cart.add_lines(selectors.reorder_lines(order.pk))
+    messages.success(request, f"Added the items from order {number} to your cart.")
+    for warning in warnings:
+        messages.warning(request, warning.text)
+    return redirect("cart:detail")
+
+
+def linked_order(request: HttpRequest, token: str) -> HttpResponse:
+    """The order page behind the link in order emails (guests have no account)."""
+    order = _linked_order(token)
+    return _detail(
+        request,
+        order,
+        cancel_url=reverse("order_pages:link_cancel", args=[token]),
+        reorder_url=None,
+    )
+
+
+@require_POST
+def linked_order_cancel(request: HttpRequest, token: str) -> HttpResponse:
+    order = _linked_order(token)
+    _cancel(request, order, actor="customer" if order.user_id else "guest")
+    return redirect("order_pages:link", token=token)
