@@ -1,0 +1,1 @@
+Order {{ number }} is on its way

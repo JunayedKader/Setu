@@ -1,6 +1,7 @@
 """Celery tasks for notifications."""
 
 from smtplib import SMTPException
+from typing import Any
 
 from celery import shared_task
 from django.core.mail import send_mail
@@ -19,7 +20,7 @@ MAX_RETRIES = 5
     retry_jitter=True,
     max_retries=MAX_RETRIES,
 )
-def send_email(*, to: str, template: str, context: dict[str, str]) -> None:
+def send_email(*, to: str, template: str, context: dict[str, Any]) -> None:
     """Render a plain-text email from `templates/emails/` and send it (Mailpit locally, NTF-3)."""
     subject = render_to_string(f"emails/{template}_subject.txt", context).strip()
     body = render_to_string(f"emails/{template}.txt", context)

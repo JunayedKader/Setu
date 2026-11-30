@@ -13,6 +13,7 @@
     </form>
   {% endif %}
   <ul>
+    <li><a href="{% url 'order_pages:list' %}">Your orders</a></li>
     <li><a href="{% url 'accounts:address_list' %}">Address book</a></li>
   </ul>
 {% endblock %}

@@ -1,0 +1,5 @@
+{# Included by the order emails; the including template has autoescape off (plain text). #}{% load money %}{% for line in lines %}{{ line.quantity }} x {{ line.product_name }} ({{ line.sku }}): {{ line.line_total_paisa|taka }}
+{% endfor %}
+Subtotal: {{ subtotal_paisa|taka }}
+Shipping: {% if shipping_paisa %}{{ shipping_paisa|taka }}{% else %}Free{% endif %}
+Total: {{ total_paisa|taka }}

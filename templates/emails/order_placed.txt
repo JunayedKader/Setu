@@ -1,0 +1,15 @@
+{% load money %}{% autoescape off %}Hi {{ name }},
+
+Thank you for your order {{ number }}.
+{% if payment_method == "cod" %}
+You'll pay {{ total_paisa|taka }} in cash on delivery. We'll call you within 24 hours to confirm the order.
+{% else %}
+Please complete your payment within 15 minutes. If we don't receive it, the order expires and nothing is charged.
+{% endif %}
+{% include "emails/_order_summary.txt" %}
+View your order, or cancel it before it's {% if payment_method == "cod" %}confirmed{% else %}paid{% endif %}:
+
+{{ url }}
+
+— Setu
+{% endautoescape %}

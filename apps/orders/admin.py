@@ -1,9 +1,11 @@
-"""Minimal, read-only Order admin with one action: confirm a COD order (INV-5).
+"""Minimal, read-only Order admin with one action per staff transition (ORD-5).
 
-Phase 8 (ADM-2) replaces this with the real fulfilment view. Orders are never edited here:
-every status change goes through orders.services, which checks the transition and records it.
+A stopgap until Phase 8 (ADM-2) builds the real fulfilment view. Orders are never edited here:
+every status change goes through orders.services (or payments.services when money is
+involved), which checks the transition, records it (ORD-6) and emails the customer (NTF-1).
 """
 
+from collections.abc import Callable
 from typing import Any
 
 from django.contrib import admin, messages
@@ -37,6 +39,38 @@ class OrderStatusEventInline(_ReadOnlyInline):
     readonly_fields = ("created_at",)
 
 
+def _actor(request: HttpRequest) -> str:
+    return getattr(request.user, "email", "") or "staff"
+
+
+def _apply(
+    request: HttpRequest,
+    queryset: QuerySet[Order],
+    change: Callable[[int, str], object],
+    *,
+    done: str,
+    skipped: str,
+) -> None:
+    """Run `change(order_id, actor)` on each selected order; report which ones moved.
+
+    One transaction per order (the services are atomic), so one refused order doesn't undo the
+    others. A service that returns False means "nothing to do" and counts as skipped.
+    """
+    actor = _actor(request)
+    moved: list[str] = []
+    refused: list[str] = []
+    for order in queryset.order_by("pk"):
+        try:
+            result = change(order.pk, actor)
+        except services.InvalidTransition:
+            result = False
+        (refused if result is False else moved).append(order.number)
+    if moved:
+        messages.success(request, f"{done}: {', '.join(moved)}.")
+    if refused:
+        messages.warning(request, f"{skipped}: {', '.join(refused)}.")
+
+
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     list_display = (
@@ -52,46 +86,80 @@ class OrderAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     search_fields = ("number", "contact_email", "contact_phone")
     date_hierarchy = "created_at"
     inlines = (OrderItemInline, OrderStatusEventInline)
-    actions = ("confirm_cod_orders", "cancel_and_refund_orders")
+    actions = (
+        "confirm_cod_orders",
+        "pack_orders",
+        "ship_orders",
+        "deliver_orders",
+        "cancel_orders",
+        "refund_returns",
+    )
 
     @admin.action(description="Confirm selected COD orders")
     def confirm_cod_orders(self, request: HttpRequest, queryset: QuerySet[Order]) -> None:
-        actor = getattr(request.user, "email", "") or "staff"
-        confirmed: list[str] = []
-        skipped: list[str] = []
-        for order in queryset.order_by("pk"):
-            try:
-                changed = services.confirm_cod(order_id=order.pk, actor=actor)
-            except services.InvalidTransition:
-                changed = False
-            (confirmed if changed else skipped).append(order.number)
-        if confirmed:
-            messages.success(request, f"Confirmed: {', '.join(confirmed)}.")
-        if skipped:
-            messages.warning(
-                request,
-                f"Not confirmed (not a COD order awaiting confirmation): {', '.join(skipped)}.",
-            )
+        _apply(
+            request,
+            queryset,
+            lambda pk, actor: services.confirm_cod(order_id=pk, actor=actor),
+            done="Confirmed",
+            skipped="Not confirmed (not a COD order awaiting confirmation)",
+        )
 
-    @admin.action(description="Cancel selected paid orders and refund them")
-    def cancel_and_refund_orders(self, request: HttpRequest, queryset: QuerySet[Order]) -> None:
-        """PAY-8. Stock goes back on sale; the refund runs in a Celery task."""
-        actor = getattr(request.user, "email", "") or "staff"
-        cancelled: list[str] = []
-        skipped: list[str] = []
-        for order in queryset.order_by("pk"):
-            try:
-                payment_services.cancel_and_refund(
-                    order_id=order.pk, actor=actor, reason="cancelled by staff"
-                )
-            except services.InvalidTransition:
-                skipped.append(order.number)
-            else:
-                cancelled.append(order.number)
-        if cancelled:
-            messages.success(request, f"Cancelled, refund requested: {', '.join(cancelled)}.")
-        if skipped:
-            messages.warning(request, f"Not cancelled (not paid): {', '.join(skipped)}.")
+    @admin.action(description="Mark selected orders packed")
+    def pack_orders(self, request: HttpRequest, queryset: QuerySet[Order]) -> None:
+        _apply(
+            request,
+            queryset,
+            lambda pk, actor: services.pack_order(order_id=pk, actor=actor),
+            done="Packed",
+            skipped="Not packed (not paid or confirmed)",
+        )
+
+    @admin.action(description="Mark selected orders shipped")
+    def ship_orders(self, request: HttpRequest, queryset: QuerySet[Order]) -> None:
+        _apply(
+            request,
+            queryset,
+            lambda pk, actor: services.ship_order(order_id=pk, actor=actor),
+            done="Shipped",
+            skipped="Not shipped (not packed)",
+        )
+
+    @admin.action(description="Mark selected orders delivered")
+    def deliver_orders(self, request: HttpRequest, queryset: QuerySet[Order]) -> None:
+        _apply(
+            request,
+            queryset,
+            lambda pk, actor: payment_services.deliver_order(order_id=pk, actor=actor),
+            done="Delivered",
+            skipped="Not delivered (not shipped)",
+        )
+
+    @admin.action(description="Cancel selected orders (refunds paid ones)")
+    def cancel_orders(self, request: HttpRequest, queryset: QuerySet[Order]) -> None:
+        """ORD-5 / PAY-8: stock goes back on sale; refunds run in a Celery task."""
+        _apply(
+            request,
+            queryset,
+            lambda pk, actor: payment_services.cancel_order(
+                order_id=pk, actor=actor, reason="cancelled by staff", by="staff"
+            ),
+            done="Cancelled (paid ones are being refunded)",
+            skipped="Not cancelled (shipped, delivered or already closed)",
+        )
+
+    @admin.action(description="Refund selected returned orders (within 7 days of delivery)")
+    def refund_returns(self, request: HttpRequest, queryset: QuerySet[Order]) -> None:
+        """ORD-9. Returned goods aren't restocked automatically: use a stock adjustment."""
+        _apply(
+            request,
+            queryset,
+            lambda pk, actor: payment_services.refund_return(
+                order_id=pk, actor=actor, reason="returned"
+            ),
+            done="Refunded",
+            skipped="Not refunded (not delivered, or the 7-day return window is over)",
+        )
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False

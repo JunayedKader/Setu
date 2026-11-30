@@ -389,7 +389,9 @@ class TestCancelPaidOrder:
         order = _place([(variant.pk, 2)])
         services.mark_paid(order_id=order.pk, actor="system:webhook:fake", reason="paid")
 
-        services.cancel_paid_order(order_id=order.pk, actor="staff@example.com", reason="asked")
+        services.cancel_order(
+            order_id=order.pk, actor="staff@example.com", reason="asked", by="staff"
+        )
 
         order.refresh_from_db()
         variant.refresh_from_db()
@@ -404,13 +406,19 @@ class TestCancelPaidOrder:
         )
 
     @pytest.mark.parametrize(
-        "status", [Order.Status.PENDING_PAYMENT, Order.Status.EXPIRED, Order.Status.CANCELLED]
+        "status",
+        [
+            Order.Status.SHIPPED,
+            Order.Status.DELIVERED,
+            Order.Status.EXPIRED,
+            Order.Status.CANCELLED,
+        ],
     )
-    def test_only_paid_orders(self, status: str) -> None:
+    def test_not_from_shipped_or_final_states(self, status: str) -> None:
         order = f.OrderFactory.create(status=status)
 
         with pytest.raises(services.InvalidTransition):
-            services.cancel_paid_order(order_id=order.pk, actor="staff", reason="x")
+            services.cancel_order(order_id=order.pk, actor="staff", reason="x", by="staff")
 
 
 class TestFlagForReview:

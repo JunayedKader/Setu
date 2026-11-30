@@ -184,7 +184,7 @@ class TestRefund:
         stock_before = reservation.variant.stock
 
         with django_capture_on_commit_callbacks(execute=True):
-            count = services.cancel_and_refund(
+            count = services.cancel_order(
                 order_id=paid.order_id, actor="staff@example.com", reason="customer asked"
             )
 
@@ -205,16 +205,26 @@ class TestRefund:
         django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         with django_capture_on_commit_callbacks(execute=False) as callbacks:
-            services.cancel_and_refund(order_id=paid.order_id, actor="staff", reason="x")
+            services.cancel_order(order_id=paid.order_id, actor="staff", reason="x")
 
-        assert len(callbacks) == 1
+        # The refund task, and the "cancelled" email (NTF-1): both wait for the commit.
+        assert len(callbacks) == 2
         assert _status(paid) == ("succeeded", "cancelled")
 
-    def test_only_paid_orders_can_be_cancelled_and_refunded(self, payment: Payment) -> None:
-        with pytest.raises(orders_services.InvalidTransition):
-            services.cancel_and_refund(order_id=payment.order_id, actor="staff", reason="x")
+    def test_cancelling_an_unpaid_order_closes_its_payment_and_refunds_nothing(
+        self, payment: Payment
+    ) -> None:
+        assert services.cancel_order(order_id=payment.order_id, actor="staff", reason="x") == 0
 
-        assert _status(payment) == ("pending", "pending_payment")
+        assert _status(payment) == ("cancelled", "cancelled")
+
+    def test_shipped_orders_cannot_be_cancelled(self, paid: Payment) -> None:
+        Order.objects.filter(pk=paid.order_id).update(status=Order.Status.SHIPPED)
+
+        with pytest.raises(orders_services.InvalidTransition):
+            services.cancel_order(order_id=paid.order_id, actor="staff", reason="x")
+
+        assert _status(paid) == ("succeeded", "shipped")
 
     def test_refund_twice_refunds_once(self, paid: Payment) -> None:
         assert services.refund(payment_id=paid.pk, reason="x") is True
@@ -253,30 +263,27 @@ class TestRefund:
         payment.order.refresh_from_db()
         assert payment.order.needs_review
 
-    def test_admin_action_cancels_and_refunds_only_paid_orders(
+    def test_admin_action_cancels_and_refunds_paid_orders(
         self,
         paid: Payment,
         admin_client: Client,
         django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
-        pending = f.OrderFactory.create()
+        shipped = f.OrderFactory.create(status=Order.Status.SHIPPED)
 
         with django_capture_on_commit_callbacks(execute=True):
             response = admin_client.post(
                 "/admin/orders/order/",
-                {
-                    "action": "cancel_and_refund_orders",
-                    "_selected_action": [paid.order_id, pending.pk],
-                },
+                {"action": "cancel_orders", "_selected_action": [paid.order_id, shipped.pk]},
                 follow=True,
             )
 
         assert _status(paid) == ("refunded", "cancelled")
-        pending.refresh_from_db()
-        assert pending.status == "pending_payment"
+        shipped.refresh_from_db()
+        assert shipped.status == "shipped"
         page = response.content.decode()
-        assert f"Cancelled, refund requested: {paid.order.number}." in page
-        assert f"Not cancelled (not paid): {pending.number}." in page
+        assert f"Cancelled (paid ones are being refunded): {paid.order.number}." in page
+        assert f"Not cancelled (shipped, delivered or already closed): {shipped.number}." in page
 
 
 class TestReconciliation:

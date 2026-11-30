@@ -1,0 +1,12 @@
+{% load money %}{% autoescape off %}Hi {{ name }},
+
+Good news: order {{ number }} has been handed to the courier.
+{% if payment_method == "cod" %}
+Please have {{ total_paisa|taka }} ready to pay in cash on delivery.
+{% endif %}
+Your order:
+
+{{ url }}
+
+— Setu
+{% endautoescape %}
