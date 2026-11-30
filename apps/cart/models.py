@@ -1,7 +1,7 @@
 """Data and simple properties only. Business logic belongs in services.py.
 
-These models hold customers' database carts. Guests use a session cart, and both sit behind
-one CartService in Phase 4. The Phase 1 walking skeleton uses only the session cart.
+These models hold customers' database carts. Guests use a session cart; both sit behind one
+CartService (services.py, CRT-1).
 """
 
 from typing import ClassVar
@@ -24,6 +24,9 @@ class CartItem(models.Model):
     cart = models.ForeignKey(Cart, on_delete=models.CASCADE, related_name="items")
     variant = models.ForeignKey("catalog.Variant", on_delete=models.CASCADE, related_name="+")
     quantity = models.PositiveSmallIntegerField()
+    # CRT-4: the unit price when the line was added (or last reported as changed). Null for lines
+    # saved before this field existed: no price warning for those.
+    added_price_paisa = models.PositiveBigIntegerField(null=True, blank=True)
     added_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

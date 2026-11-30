@@ -5,6 +5,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 4 — Cart
+
+#### Added
+- CRT-1: `CartService` (`apps/cart/services.py`), the one entry point to a cart: a session cart for guests, a
+  database cart for customers, with the same rules for both.
+- CRT-2: on login (including the automatic login after registering) the guest cart merges into the customer's
+  cart. Quantities are added together and capped at stock and the per-line limit, and the customer is told what
+  was capped or removed.
+- CRT-3: each line holds 1 to min(stock, 10). An add or update outside that range is refused with a message.
+- CRT-4: line totals and subtotal. Warnings, each shown once, when a price changed, when stock fell below the
+  quantity (the line is reduced), or when an item went out of stock or is no longer available (the line is
+  removed). Checkout shows these on the cart page before any order is placed.
+- CRT-5: add, update and remove without a full page reload (HTMX 2.0.11, served from `static/js/`). Without
+  JavaScript the same forms still work.
+- Migration `cart.0002` (`CartItem.added_price_paisa`). 89 new tests (338 total).
+
+#### Changed
+- When stock runs out during checkout, the message now reads "Some items just sold out or became unavailable"
+  instead of "Not enough stock", and the cart page shows the corrected lines.
+
+#### Fixed
+- A cart line could get stuck: checkout kept failing on a line whose stock had dropped or whose product had been
+  deactivated (Phase 1 code review, #3).
+
 ### Phase 3 — Catalog (and object storage for Phase 0)
 
 #### Added

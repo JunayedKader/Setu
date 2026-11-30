@@ -62,7 +62,7 @@ class TestUnverifiedCustomerCannotOrder:
         response = client.post("/checkout/", CHECKOUT, follow=True)
         assert "verify your email" in response.content.decode()
         assert not Order.objects.exists()
-        assert client.session["cart"]  # cart kept for after verification
+        assert client.get("/cart/").context["cart"].lines  # cart kept for after verification
 
     def test_verified_customer_can_order(self, client: Client) -> None:
         user = f.UserFactory.create(email_verified=True)

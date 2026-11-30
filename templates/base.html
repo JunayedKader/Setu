@@ -1,9 +1,12 @@
 <!doctype html>
+{% load static %}
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Setu{% endblock %}</title>
+  {# htmx 2.0.11, served from our own static files (no CDN; fits the Phase 10 CSP). #}
+  <script src="{% static 'js/htmx.min.js' %}" defer></script>
 </head>
 <body>
   {# Walking skeleton: deliberately unstyled. The design system arrives in Phase 9. #}

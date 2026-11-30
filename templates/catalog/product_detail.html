@@ -23,12 +23,15 @@
         <strong>{{ variant.price_paisa|taka }}</strong>
         — <span data-availability="{{ variant.availability }}">{{ variant.availability_label }}</span>
         {% if variant.stock > 0 %}
-          <form method="post" action="{% url 'cart:add' %}">
+          {# CRT-5: with HTMX the result appears in the status line; without it, a normal POST. #}
+          <form method="post" action="{% url 'cart:add' %}"
+                hx-post="{% url 'cart:add' %}" hx-target="#added-{{ variant.pk }}">
             {% csrf_token %}
             <input type="hidden" name="variant_id" value="{{ variant.pk }}">
             <label for="qty-{{ variant.pk }}">Quantity</label>
             <input id="qty-{{ variant.pk }}" type="number" name="quantity" value="1" min="1" max="10">
             <button type="submit">Add to cart</button>
+            <span id="added-{{ variant.pk }}" role="status"></span>
           </form>
         {% endif %}
       </li>
