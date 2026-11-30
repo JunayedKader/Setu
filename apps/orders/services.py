@@ -39,6 +39,8 @@ EXPIRY_ACTOR = "system:expiry"
 _ALLOWED: dict[str, set[str]] = {
     Order.Status.PENDING_PAYMENT: {Order.Status.PAID, Order.Status.EXPIRED},
     Order.Status.PENDING_CONFIRMATION: {Order.Status.CONFIRMED, Order.Status.CANCELLED},
+    # Staff cancel a paid order; payments refunds it (PAY-8). packed → cancelled: Phase 7.
+    Order.Status.PAID: {Order.Status.CANCELLED},
 }
 
 
@@ -244,6 +246,30 @@ def confirm_cod(*, order_id: int, actor: str) -> bool:
     _transition(order, Order.Status.CONFIRMED, actor=actor, reason="COD order confirmed")
     inventory_services.commit(order_id=order.pk)
     return True
+
+
+@transaction.atomic
+def cancel_paid_order(*, order_id: int, actor: str, reason: str) -> None:
+    """Staff cancel a paid order: paid → cancelled, committed stock back on sale (ORD-5).
+
+    Raises InvalidTransition unless the order is `paid`. The refund (PAY-8) is not done here:
+    payments.services.cancel_and_refund calls this, then refunds in the same transaction.
+    """
+    order = _locked(order_id)
+    _transition(order, Order.Status.CANCELLED, actor=actor, reason=reason)
+    inventory_services.restock(order_id=order.pk)
+
+
+@transaction.atomic
+def flag_for_review(*, order_id: int, reason: str) -> None:
+    """Mark an order as needing a human (PAY-6 and friends). Keeps the first reason given;
+    later ones are appended, so nothing is lost."""
+    order = Order.objects.select_for_update().get(pk=order_id)
+    reasons = [r for r in [*order.review_reason.split("; "), reason] if r]
+    order.needs_review = True
+    order.review_reason = "; ".join(dict.fromkeys(reasons))[:255]
+    order.save(update_fields=["needs_review", "review_reason", "updated_at"])
+    logger.warning("Order %s flagged for review: %s", order.number, reason)
 
 
 _EXPIRY: dict[str, tuple[str, str]] = {

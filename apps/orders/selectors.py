@@ -19,6 +19,14 @@ class OrderSummary:
     total_paisa: int
     payment_method: str
 
+    @property
+    def awaiting_payment(self) -> bool:
+        return self.status == Order.Status.PENDING_PAYMENT
+
+
+# Orders that ended without being fulfilled: a payment still open for one of them is stale.
+_ENDED = (Order.Status.EXPIRED, Order.Status.CANCELLED)
+
 
 def _summary(order: Order) -> OrderSummary:
     return OrderSummary(
@@ -28,6 +36,42 @@ def _summary(order: Order) -> OrderSummary:
         status_label=order.get_status_display(),
         total_paisa=order.total_paisa,
         payment_method=order.payment_method,
+    )
+
+
+def ended_order_ids(order_ids: set[int]) -> set[int]:
+    """Which of these orders are expired or cancelled."""
+    if not order_ids:
+        return set()
+    return set(
+        Order.objects.filter(pk__in=order_ids, status__in=_ENDED).values_list("pk", flat=True)
+    )
+
+
+@dataclass(frozen=True)
+class OrderContact:
+    """Who pays and where it goes: what a hosted payment page asks for."""
+
+    name: str
+    email: str
+    phone: str
+    address_line: str
+    area: str
+    district: str
+
+
+def order_contact(order_id: int) -> OrderContact:
+    order = Order.objects.only("contact_email", "contact_phone", "shipping_address").get(
+        pk=order_id
+    )
+    address = order.shipping_address or {}
+    return OrderContact(
+        name=str(address.get("name", "")),
+        email=order.contact_email,
+        phone=order.contact_phone,
+        address_line=str(address.get("address_line", "")),
+        area=str(address.get("area", "")),
+        district=str(address.get("district", "")),
     )
 
 

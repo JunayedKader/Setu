@@ -6,9 +6,27 @@
     <p>Payment confirmed. Thank you!</p>
   {% elif payment.status == "failed" %}
     <p>The payment failed.</p>
+  {% elif payment.status == "cancelled" %}
+    <p>This payment was not completed.</p>
+  {% elif payment.status == "refunded" %}
+    <p>This payment was refunded.</p>
+  {% elif payment.status == "needs_review" %}
+    <p>We received your payment, but it needs a check by our team. We'll contact you.</p>
+  {% elif payment.status == "succeeded" %}
+    <p>We received your payment, but the order is no longer open. It will be refunded.</p>
   {% else %}
     {# PAY-3: this page never marks anything paid; the provider's webhook does. #}
     <p>Confirming your payment… refresh in a moment.</p>
   {% endif %}
   <p>Status: {{ order.status_label }}</p>
+  {% if can_retry %}
+    <form method="post" action="{% url 'payments:retry' payment.txn_id %}">
+      {% csrf_token %}
+      {% if payment.status == "pending" %}
+        <p>Closed the payment page without paying? You can start again. If both payments go
+          through, we refund the extra one automatically.</p>
+      {% endif %}
+      <button type="submit">Try again</button>
+    </form>
+  {% endif %}
 {% endblock %}

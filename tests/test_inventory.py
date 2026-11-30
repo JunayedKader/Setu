@@ -177,3 +177,28 @@ class TestAdjustStock:
     def test_unknown_variant_is_rejected(self, delta: int) -> None:
         with pytest.raises(Variant.DoesNotExist):
             services.adjust_stock(variant_id=999_999, delta=delta, reason="x", actor="s")
+
+
+class TestRestock:
+    def test_gives_committed_stock_back_once(self) -> None:
+        order = f.OrderFactory.create(status="paid")
+        variant = f.VariantFactory.create(stock=4)
+        f.StockReservationFactory.create(
+            order=order, variant=variant, quantity=3, status=StockReservation.Status.COMMITTED
+        )
+
+        assert services.restock(order_id=order.pk) == 3
+        assert services.restock(order_id=order.pk) == 0
+
+        assert _stock(variant) == 7
+        assert StockReservation.objects.get().status == StockReservation.Status.RELEASED
+
+    def test_leaves_active_reservations_alone(self) -> None:
+        order = f.OrderFactory.create()
+        variant = f.VariantFactory.create(stock=4)
+        f.StockReservationFactory.create(order=order, variant=variant, quantity=2)
+
+        assert services.restock(order_id=order.pk) == 0
+
+        assert _stock(variant) == 4
+        assert StockReservation.objects.get().status == StockReservation.Status.ACTIVE

@@ -1,0 +1,11 @@
+{
+  "status": "SUCCESS",
+  "failedreason": "",
+  "sessionkey": "DUMMY-SESSION",
+  "gw": {"visa": "city_visa,ebl_visa", "master": "city_master,ebl_master"},
+  "redirectGatewayURL": "https://sandbox.sslcommerz.com/gwprocess/v4/bankgw/indexhtml.php?Q=REDIRECT&SESSIONKEY=DUMMY-SESSION",
+  "GatewayPageURL": "https://sandbox.sslcommerz.com/EasyCheckOut/DUMMY-SESSION",
+  "storeBanner": "https://sandbox.sslcommerz.com/stores/logos/demoLogo.png",
+  "storeLogo": "https://sandbox.sslcommerz.com/stores/logos/demoLogo.png",
+  "desc": []
+}

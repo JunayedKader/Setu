@@ -18,6 +18,10 @@ CSRF_COOKIE_SECURE = True
 # would put all visitors in one login rate-limit bucket (ACC-6). Usually 1 on Kubernetes.
 TRUSTED_PROXY_COUNT = env.int("TRUSTED_PROXY_COUNT")
 
+# Payments: required, no defaults (a silent `fake` default in prod would take no money).
+ONLINE_PAYMENT_PROVIDER = env.str("ONLINE_PAYMENT_PROVIDER")
+SITE_URL = env.str("SITE_URL")
+
 # Object storage: required, no defaults.
 S3_STORAGE_OPTIONS = {
     **S3_STORAGE_OPTIONS,

@@ -73,15 +73,25 @@ def release(*, order_id: int) -> int:
 
     Marks them released and adds each quantity back to Variant.stock. Returns the number of
     units released; a second call finds no active reservation and returns 0. Committed
-    reservations (paid / confirmed orders) are never touched here.
+    reservations (paid / confirmed orders) are never touched here: see restock().
     """
+    return _give_back(order_id, StockReservation.Status.ACTIVE)
+
+
+def restock(*, order_id: int) -> int:
+    """Give back the stock of an order's committed reservations: a paid order was cancelled
+    (ORD-5, "stock released"). Same mechanics and guarantees as release()."""
+    return _give_back(order_id, StockReservation.Status.COMMITTED)
+
+
+def _give_back(order_id: int, status: str) -> int:
     released = 0
     with transaction.atomic():
-        # Lock the active rows (in variant-ID order, like reserve()) so two callers can't both
+        # Lock the rows (in variant-ID order, like reserve()) so two callers can't both
         # release the same reservation and add its stock back twice.
         active = list(
             StockReservation.objects.select_for_update()
-            .filter(order_id=order_id, status=StockReservation.Status.ACTIVE)
+            .filter(order_id=order_id, status=status)
             .order_by("variant_id")
         )
         for reservation in active:

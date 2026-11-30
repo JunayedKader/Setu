@@ -264,7 +264,19 @@ def review(request: HttpRequest) -> HttpResponse:
                     payment_method=method,
                     user_id=co.user_id,
                 )
-                payment_url = None if is_cod else payment_services.start_payment(order_id=order.pk)
+                if is_cod:
+                    payment_services.record_cod_payment(order_id=order.pk)
+                    payment_url = None
+                else:
+                    payment_url = payment_services.start_payment(order_id=order.pk)
+        except payment_services.PaymentUnavailable:
+            # Rolled back: no order, no reservation, the cart is kept. Nothing was charged.
+            messages.error(
+                request,
+                "We couldn't reach the payment provider, so your order wasn't placed."
+                " Please try again in a moment.",
+            )
+            return redirect("orders:review")
         except services.EmailNotVerified:
             messages.error(request, UNVERIFIED_MESSAGE)
             return redirect("accounts:account")

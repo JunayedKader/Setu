@@ -214,6 +214,33 @@ services:
       retries: 3
     restart: unless-stopped
 
+  # ---------------------------------------------------------------------------
+  # OPTIONAL: public HTTPS tunnel for SSLCommerz sandbox IPNs (Phase 6).
+  # SSLCommerz's servers must POST the IPN to a public URL; this laptop has
+  # none. A Cloudflare "quick tunnel" gives a random https://….trycloudflare.com
+  # URL that forwards to nginx. No Cloudflare account, no open port.
+  #
+  # Off by default: the `profiles:` key means `make up` never starts it.
+  #   docker compose --profile tunnel up -d tunnel
+  #   docker compose logs tunnel | grep trycloudflare   → the URL
+  # Put that URL in .env as SITE_URL, then `make up` so web/worker pick it up.
+  # The URL changes every time the tunnel restarts.
+  #
+  # The image is distroless and runs as non-root (UID 65532).
+  # Alternatives not taken: ngrok (account + auth token), a named Cloudflare
+  # tunnel (needs a domain on Cloudflare); automated tests use recorded
+  # payloads instead and never need this.
+  # ---------------------------------------------------------------------------
+  tunnel:
+    image: cloudflare/cloudflared:2026.11.2
+    profiles: ["tunnel"]
+    # --no-autoupdate: the pinned image is the version; never self-update.
+    command: tunnel --no-autoupdate --url http://nginx:8080
+    depends_on:
+      nginx:
+        condition: service_healthy
+    restart: unless-stopped
+
 # Named volumes: data lives here, not in the repo. `make down` keeps them;
 # `docker compose down -v` deletes them (fresh database).
 volumes:

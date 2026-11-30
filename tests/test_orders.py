@@ -381,3 +381,46 @@ class TestExpiry:
         assert tasks.expire_reservations.delay().get() == 1
         order.refresh_from_db()
         assert order.status == Order.Status.EXPIRED
+
+
+class TestCancelPaidOrder:
+    def test_paid_to_cancelled_restocks_and_records(self) -> None:
+        variant = f.VariantFactory.create(stock=5)
+        order = _place([(variant.pk, 2)])
+        services.mark_paid(order_id=order.pk, actor="system:webhook:fake", reason="paid")
+
+        services.cancel_paid_order(order_id=order.pk, actor="staff@example.com", reason="asked")
+
+        order.refresh_from_db()
+        variant.refresh_from_db()
+        assert order.status == Order.Status.CANCELLED
+        assert variant.stock == 5
+        event = order.status_events.last()
+        assert event is not None
+        assert (event.from_status, event.actor, event.reason) == (
+            "paid",
+            "staff@example.com",
+            "asked",
+        )
+
+    @pytest.mark.parametrize(
+        "status", [Order.Status.PENDING_PAYMENT, Order.Status.EXPIRED, Order.Status.CANCELLED]
+    )
+    def test_only_paid_orders(self, status: str) -> None:
+        order = f.OrderFactory.create(status=status)
+
+        with pytest.raises(services.InvalidTransition):
+            services.cancel_paid_order(order_id=order.pk, actor="staff", reason="x")
+
+
+class TestFlagForReview:
+    def test_sets_the_flag_and_keeps_every_reason(self) -> None:
+        order = f.OrderFactory.create()
+
+        services.flag_for_review(order_id=order.pk, reason="amount mismatch")
+        services.flag_for_review(order_id=order.pk, reason="refund failed")
+        services.flag_for_review(order_id=order.pk, reason="refund failed")
+
+        order.refresh_from_db()
+        assert order.needs_review
+        assert order.review_reason == "amount mismatch; refund failed"

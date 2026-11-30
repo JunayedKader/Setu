@@ -22,6 +22,10 @@ class Payment(models.Model):
         SUCCEEDED = "succeeded", "Succeeded"
         FAILED = "failed", "Failed"
         REFUNDED = "refunded", "Refunded"
+        # Genuine money we couldn't apply (amount mismatch, PAY-6): staff decide.
+        NEEDS_REVIEW = "needs_review", "Needs review"
+        # Closed without money because its order ended (expired / cancelled), PAY-7.
+        CANCELLED = "cancelled", "Cancelled"
 
     order = models.ForeignKey("orders.Order", on_delete=models.PROTECT, related_name="payments")
     provider = models.CharField(max_length=16, choices=Provider.choices)

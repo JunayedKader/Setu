@@ -12,6 +12,7 @@ from django.http import HttpRequest
 
 from apps.orders import services
 from apps.orders.models import Order, OrderItem, OrderStatusEvent
+from apps.payments import services as payment_services
 
 
 class _ReadOnlyInline(admin.TabularInline):  # type: ignore[type-arg]
@@ -45,12 +46,13 @@ class OrderAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
         "payment_method",
         "total_paisa",
         "contact_email",
+        "needs_review",
     )
-    list_filter = ("status", "payment_method")
+    list_filter = ("needs_review", "status", "payment_method")
     search_fields = ("number", "contact_email", "contact_phone")
     date_hierarchy = "created_at"
     inlines = (OrderItemInline, OrderStatusEventInline)
-    actions = ("confirm_cod_orders",)
+    actions = ("confirm_cod_orders", "cancel_and_refund_orders")
 
     @admin.action(description="Confirm selected COD orders")
     def confirm_cod_orders(self, request: HttpRequest, queryset: QuerySet[Order]) -> None:
@@ -70,6 +72,26 @@ class OrderAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
                 request,
                 f"Not confirmed (not a COD order awaiting confirmation): {', '.join(skipped)}.",
             )
+
+    @admin.action(description="Cancel selected paid orders and refund them")
+    def cancel_and_refund_orders(self, request: HttpRequest, queryset: QuerySet[Order]) -> None:
+        """PAY-8. Stock goes back on sale; the refund runs in a Celery task."""
+        actor = getattr(request.user, "email", "") or "staff"
+        cancelled: list[str] = []
+        skipped: list[str] = []
+        for order in queryset.order_by("pk"):
+            try:
+                payment_services.cancel_and_refund(
+                    order_id=order.pk, actor=actor, reason="cancelled by staff"
+                )
+            except services.InvalidTransition:
+                skipped.append(order.number)
+            else:
+                cancelled.append(order.number)
+        if cancelled:
+            messages.success(request, f"Cancelled, refund requested: {', '.join(cancelled)}.")
+        if skipped:
+            messages.warning(request, f"Not cancelled (not paid): {', '.join(skipped)}.")
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False
