@@ -1,6 +1,6 @@
 """Minimal, read-only Order admin with one action per staff transition (ORD-5).
 
-A stopgap until Phase 8 (ADM-2) builds the real fulfilment view. Orders are never edited here:
+A stopgap until Phase 9 (ADM-2) builds the real fulfilment view. Orders are never edited here:
 every status change goes through orders.services (or payments.services when money is
 involved), which checks the transition, records it (ORD-6) and emails the customer (NTF-1).
 """

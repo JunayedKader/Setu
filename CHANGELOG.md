@@ -23,7 +23,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 - NTF-1: emails "order placed" (online and COD), "payment received", "on its way", "cancelled" (says whether a
   refund is coming) and "refund", queued after commit from the transition itself.
 - Order admin actions: confirm COD, pack, ship, deliver, cancel (refunds paid ones), refund a return. A stopgap until
-  the Phase 8 fulfilment view.
+  the Phase 9 fulfilment view.
 - "Your orders" link on the account page.
 - 162 new tests (654 total), incl. the full 10×10 transition matrix with the email each transition sends, and a
   concurrency test for a customer cancel racing the payment webhook.

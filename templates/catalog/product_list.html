@@ -2,7 +2,7 @@
 {% load money %}
 {% block title %}{% if current_category %}{{ current_category.name }}{% else %}Products{% endif %} · Setu{% endblock %}
 {% block content %}
-  {# Unstyled until the design system (Phase 9); HTMX filters come then too. #}
+  {# Unstyled until the design system (Phase 8); HTMX filters come then too. #}
   <h1>{% if current_category %}{{ current_category.name }}{% else %}Products{% endif %}</h1>
 
   <nav aria-label="Categories">
