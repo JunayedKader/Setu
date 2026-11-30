@@ -1,6 +1,6 @@
-"""inventory.services: the only code that changes stock (INV-1, INV-3, INV-4).
+"""inventory.services: the only code that changes stock (INV-1 … INV-4).
 
-The parallel-checkout concurrency test belongs to Phase 5.
+The parallel-checkout concurrency tests are in test_concurrency.py.
 """
 
 from datetime import timedelta
@@ -9,7 +9,7 @@ import pytest
 from django.utils import timezone
 
 from apps.catalog.models import Variant
-from apps.inventory import services
+from apps.inventory import selectors, services
 from apps.inventory.models import StockAdjustment, StockReservation
 from tests import factories as f
 
@@ -79,6 +79,74 @@ class TestCommit:
         assert StockReservation.objects.get(order=order).status == "committed"
         assert _stock(variant) == 3
         assert services.commit(order_id=order.pk) == 0  # idempotent
+
+
+class TestRelease:
+    def test_gives_stock_back_and_marks_released(self) -> None:
+        a, b = f.VariantFactory.create(stock=5), f.VariantFactory.create(stock=2)
+        order = f.OrderFactory.create()
+        services.reserve(order_id=order.pk, lines=[(a.pk, 3), (b.pk, 2)], expires_at=timezone.now())
+
+        assert services.release(order_id=order.pk) == 5
+
+        assert (_stock(a), _stock(b)) == (5, 2)
+        assert set(StockReservation.objects.values_list("status", flat=True)) == {"released"}
+
+    def test_second_release_changes_nothing(self) -> None:
+        variant = f.VariantFactory.create(stock=3)
+        order = f.OrderFactory.create()
+        services.reserve(order_id=order.pk, lines=[(variant.pk, 2)], expires_at=timezone.now())
+        services.release(order_id=order.pk)
+
+        assert services.release(order_id=order.pk) == 0
+        assert _stock(variant) == 3
+
+    def test_committed_stock_is_never_given_back(self) -> None:
+        variant = f.VariantFactory.create(stock=3)
+        order = f.OrderFactory.create()
+        services.reserve(order_id=order.pk, lines=[(variant.pk, 2)], expires_at=timezone.now())
+        services.commit(order_id=order.pk)
+
+        assert services.release(order_id=order.pk) == 0
+        assert _stock(variant) == 1
+        assert StockReservation.objects.get().status == "committed"
+
+    def test_only_that_orders_reservations_are_released(self) -> None:
+        variant = f.VariantFactory.create(stock=4)
+        mine, theirs = f.OrderFactory.create(), f.OrderFactory.create()
+        for order in (mine, theirs):
+            services.reserve(order_id=order.pk, lines=[(variant.pk, 2)], expires_at=timezone.now())
+
+        services.release(order_id=mine.pk)
+
+        assert _stock(variant) == 2
+        assert StockReservation.objects.get(order=theirs).status == "active"
+
+
+class TestExpirySelectors:
+    def test_finds_orders_with_timed_out_active_reservations_only(self) -> None:
+        now = timezone.now()
+        variant = f.VariantFactory.create(stock=10)
+        due, later, done = (f.OrderFactory.create() for _ in range(3))
+        services.reserve(order_id=due.pk, lines=[(variant.pk, 1)], expires_at=now)
+        services.reserve(
+            order_id=later.pk, lines=[(variant.pk, 1)], expires_at=now + timedelta(seconds=1)
+        )
+        services.reserve(order_id=done.pk, lines=[(variant.pk, 1)], expires_at=now)
+        services.commit(order_id=done.pk)
+
+        assert selectors.expired_order_ids(now) == [due.pk]
+        assert selectors.reservation_expired(order_id=due.pk, now=now)
+        assert not selectors.reservation_expired(order_id=later.pk, now=now)
+        assert not selectors.reservation_expired(order_id=done.pk, now=now)
+
+    def test_an_order_with_several_lines_is_listed_once(self) -> None:
+        now = timezone.now()
+        a, b = f.VariantFactory.create(), f.VariantFactory.create()
+        order = f.OrderFactory.create()
+        services.reserve(order_id=order.pk, lines=[(a.pk, 1), (b.pk, 1)], expires_at=now)
+
+        assert selectors.expired_order_ids(now) == [order.pk]
 
 
 class TestAdjustStock:

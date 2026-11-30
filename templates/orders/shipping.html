@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% load money %}
+{% block title %}Checkout: shipping · Setu{% endblock %}
+{% block content %}
+  <h1>Checkout</h1>
+  {% include "orders/_steps.html" with current=2 %}
+  <form method="post" novalidate>
+    {% csrf_token %}
+    <fieldset>
+      <legend>Delivery area</legend>
+      {{ form.zone.errors }}
+      {% for value, label, shipping_paisa in options %}
+        <p>
+          <input type="radio" name="zone" id="zone-{{ value }}" value="{{ value }}"
+                 {% if selected == value %}checked{% endif %} required>
+          <label for="zone-{{ value }}">{{ label }} — {% if shipping_paisa %}{{ shipping_paisa|taka }}{% else %}Free{% endif %}</label>
+        </p>
+      {% endfor %}
+    </fieldset>
+    <p>Subtotal: {{ subtotal_paisa|taka }}. Shipping is free for orders from {{ free_from_paisa|taka }}.</p>
+    <button type="submit">Continue to payment</button>
+  </form>
+{% endblock %}

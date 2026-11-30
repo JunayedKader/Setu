@@ -168,7 +168,15 @@ CELERY_RESULT_BACKEND = None  # tasks report via the DB, not a result backend
 CELERY_TIMEZONE = "UTC"
 CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
-CELERY_BEAT_SCHEDULE: dict[str, dict[str, object]] = {}
+CELERY_BEAT_SCHEDULE: dict[str, dict[str, object]] = {
+    # INV-2 / INV-5: expire online orders unpaid after 15 min and cancel COD orders not
+    # confirmed within 24 h, releasing their stock. Every minute, so stock comes back at most
+    # a minute late; the job is idempotent and cheap when nothing has expired (one index scan).
+    "expire-reservations": {
+        "task": "apps.orders.tasks.expire_reservations",
+        "schedule": 60.0,
+    },
+}
 
 # --------------------------------------------------------------------------- DRF
 REST_FRAMEWORK = {

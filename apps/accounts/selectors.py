@@ -28,21 +28,3 @@ def addresses_for(user_id: int) -> QuerySet[Address]:
 
 def address_for(*, user_id: int, address_id: int) -> Address | None:
     return Address.objects.filter(user_id=user_id, pk=address_id).first()
-
-
-def checkout_defaults(user_id: int) -> dict[str, str]:
-    """Initial checkout values for a logged-in customer: account email + default address."""
-    user = User.objects.filter(pk=user_id).first()
-    if user is None:
-        return {}
-    initial = {"email": user.email}
-    default = Address.objects.filter(user_id=user_id, is_default=True).first()
-    if default is not None:
-        initial.update(
-            name=default.name,
-            phone=default.phone,
-            address_line=default.address_line,
-            area=default.area,
-            district=default.district,
-        )
-    return initial

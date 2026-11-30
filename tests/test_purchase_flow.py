@@ -1,6 +1,6 @@
 """Walking skeleton (Phase 1 done-when): the full fake purchase through the real pages.
 
-product → add to cart → checkout (stock reserved) → fake pay → server-side webhook → paid
+product → add to cart → checkout steps (stock reserved) → fake pay → server-side webhook → paid
 (reservation committed).
 """
 
@@ -14,18 +14,9 @@ from apps.orders.models import Order
 from apps.payments import services as payment_services
 from apps.payments.models import Payment
 from tests import factories as f
+from tests.checkout_helpers import fill_steps, place
 
 pytestmark = pytest.mark.django_db
-
-CHECKOUT = {
-    "email": "guest@example.com",
-    "phone": "01711000000",
-    "name": "Rahim Uddin",
-    "address_line": "House 1, Road 2",
-    "area": "Dhanmondi",
-    "district": "Dhaka",
-    "zone": "dhaka",
-}
 
 
 def test_full_fake_purchase(
@@ -43,8 +34,9 @@ def test_full_fake_purchase(
     assert response.status_code == 302
     assert "৳2,500" in client.get("/cart/").content.decode()
 
-    # Checkout: order created, stock reserved, browser sent to the provider.
-    response = client.post("/checkout/", CHECKOUT)
+    # Checkout (address → shipping → payment → review): order created, stock reserved,
+    # browser sent to the provider.
+    response = place(client)
     assert response.status_code == 302
     order = Order.objects.get()
     payment = Payment.objects.get(order=order)
@@ -81,10 +73,11 @@ def test_full_fake_purchase(
 def test_checkout_fails_cleanly_when_stock_ran_out(client: Client) -> None:
     variant = f.VariantFactory.create(stock=2, sku="LAST-ONES", product__name="Lamp")
     client.post("/cart/add/", {"variant_id": variant.pk, "quantity": 2})
+    fill_steps(client)
     # Someone else buys one between cart and checkout.
     type(variant).objects.filter(pk=variant.pk).update(stock=1)
 
-    response = client.post("/checkout/", CHECKOUT, follow=True)
+    response = client.post("/checkout/review/", follow=True)
 
     # Back on the cart page, told why, with the line reduced to what's left (CRT-3/CRT-4).
     assert not Order.objects.exists()
@@ -100,19 +93,22 @@ def test_checkout_reports_stock_lost_during_the_reservation(
     client: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The cart check passed, but another customer reserved the last units a moment later.
-    variant = f.VariantFactory.create(stock=2, sku="RACED")
+    variant = f.VariantFactory.create(stock=2, sku="RACED", product__name="Lamp")
     client.post("/cart/add/", {"variant_id": variant.pk, "quantity": 2})
+    fill_steps(client)
 
     def sold_out(**kwargs: object) -> Order:
         raise order_services.LinesUnavailable([variant.pk])
 
     monkeypatch.setattr(order_services, "place_order", sold_out)
 
-    response = client.post("/checkout/", CHECKOUT, follow=True)
+    response = client.post("/checkout/review/", follow=True)
 
+    # ORD-3: the customer sees which lines failed, by name and SKU.
     assert not Order.objects.exists()
     assert response.redirect_chain == [("/cart/", 302)]
-    assert "Some items just sold out or became unavailable: RACED." in response.content.decode()
+    page = response.content.decode()
+    assert "Some items just sold out or became unavailable: Lamp (RACED)." in page
     assert response.context["cart"].lines  # the cart is kept
 
 
@@ -128,7 +124,7 @@ def test_payment_start_failure_rolls_back_the_order_and_keeps_the_cart(
     monkeypatch.setattr(payment_services, "start_payment", broken_start_payment)
 
     with pytest.raises(RuntimeError):
-        client.post("/checkout/", CHECKOUT)
+        place(client)
 
     assert not Order.objects.exists()
     assert not StockReservation.objects.exists()
