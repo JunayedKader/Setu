@@ -38,6 +38,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 - A verified success now also applies to a `failed` or `cancelled` payment; a "failed" event never undoes a success.
 - Migrations: `orders.0003` (review flag), `payments.0002` (statuses `needs_review`, `cancelled`).
 
+#### Fixed
+- `.env.example` now allows `.trycloudflare.com` in `DJANGO_ALLOWED_HOSTS`. The `.env` copied from it overrode the
+  dev default, so requests through the tunnel got 400 (found during the manual sandbox payment).
+
 ### Phase 5 — Checkout + inventory
 
 #### Added
