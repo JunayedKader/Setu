@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Checkout: address · Setu{% endblock %}
+{% block content %}
+  <h1>Checkout</h1>
+  {% include "orders/_steps.html" with current=1 %}
+  <h2>Delivery address</h2>
+  <form method="post" novalidate>
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Continue to shipping</button>
+  </form>
+  <p><a href="{% url 'cart:detail' %}">Back to cart</a></p>
+{% endblock %}

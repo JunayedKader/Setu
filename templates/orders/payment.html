@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% load money %}
+{% block title %}Checkout: payment · Setu{% endblock %}
+{% block content %}
+  <h1>Checkout</h1>
+  {% include "orders/_steps.html" with current=3 %}
+  <form method="post" novalidate>
+    {% csrf_token %}
+    <fieldset>
+      <legend>Payment method</legend>
+      {{ form.payment_method.errors }}
+      {% for value, label in options %}
+        <p>
+          <input type="radio" name="payment_method" id="pm-{{ value }}" value="{{ value }}"
+                 {% if selected == value %}checked{% endif %} required>
+          <label for="pm-{{ value }}">{{ label }}</label>
+        </p>
+      {% endfor %}
+    </fieldset>
+    {% if not quote.cod_available %}
+      <p>Cash on delivery is available for orders up to {{ cod_max_paisa|taka }}.</p>
+    {% endif %}
+    <p>Total: {{ quote.total_paisa|taka }}</p>
+    <button type="submit">Review order</button>
+  </form>
+{% endblock %}

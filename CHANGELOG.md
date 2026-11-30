@@ -5,6 +5,33 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 5 — Checkout + inventory
+
+#### Added
+- ORD-1: checkout in four steps (address → shipping → payment → review), with a step list and back links. Guests
+  give an email and an address; customers pick a saved address (the default one preselected) or type a new one.
+- SHP-1/SHP-2: the customer chooses Inside Dhaka (৳60) or Outside Dhaka (৳120); free from ৳3,000. The price
+  shown is what `place_order` charges (`orders.services.quote`).
+- Cash on delivery: COD orders start `pending_confirmation` and hold their stock for 24 hours (INV-5). COD is
+  offered only for totals up to ৳10,000 (PAY-10). A COD order ends on an "order placed" page.
+- `orders.services.confirm_cod` (`pending_confirmation → confirmed`, stock committed, INV-3), and a minimal
+  read-only Order admin with a "Confirm selected COD orders" action.
+- INV-2/INV-5: `inventory.services.release`, and a Celery beat job (`expire-reservations`, every minute) that
+  marks unpaid online orders `expired` after 15 minutes and cancels unconfirmed COD orders after 24 hours,
+  releasing their stock.
+- INV-1 / ORD-3 acceptance: `tests/test_concurrency.py` races real parallel transactions (8 buyers for the last
+  unit → exactly one order; overlapping multi-line orders → no oversell, no deadlock; payment vs. expiry → one
+  winner; parallel releases → stock returned once). 68 new tests (406 total).
+
+#### Changed
+- The single checkout form at `/checkout/` is replaced by the step pages; `/checkout/` now continues at the first
+  unfinished step.
+- When stock runs out while the order is placed, the message names each line by product name and SKU.
+- A customer's order uses their account email as the contact email (it was an editable field).
+
+#### Removed
+- `accounts.selectors.checkout_defaults`, replaced by the address step's saved-address choice.
+
 ### Phase 4 — Cart
 
 #### Added

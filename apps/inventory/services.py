@@ -18,6 +18,8 @@ from apps.inventory.models import StockAdjustment, StockReservation
 
 # INV-2: online-payment reservations expire 15 minutes after the order is placed.
 ONLINE_RESERVATION_TTL = timedelta(minutes=15)
+# INV-5: staff must confirm a COD order within 24 hours, so its stock is held that long.
+COD_RESERVATION_TTL = timedelta(hours=24)
 
 
 class InsufficientStock(Exception):
@@ -64,6 +66,35 @@ def commit(*, order_id: int) -> int:
     return StockReservation.objects.filter(
         order_id=order_id, status=StockReservation.Status.ACTIVE
     ).update(status=StockReservation.Status.COMMITTED)
+
+
+def release(*, order_id: int) -> int:
+    """Give back the stock of an order's active reservations (expiry, cancellation).
+
+    Marks them released and adds each quantity back to Variant.stock. Returns the number of
+    units released; a second call finds no active reservation and returns 0. Committed
+    reservations (paid / confirmed orders) are never touched here.
+    """
+    released = 0
+    with transaction.atomic():
+        # Lock the active rows (in variant-ID order, like reserve()) so two callers can't both
+        # release the same reservation and add its stock back twice.
+        active = list(
+            StockReservation.objects.select_for_update()
+            .filter(order_id=order_id, status=StockReservation.Status.ACTIVE)
+            .order_by("variant_id")
+        )
+        for reservation in active:
+            updated = Variant.objects.filter(pk=reservation.variant_id).update(
+                stock=F("stock") + reservation.quantity
+            )
+            if updated != 1:  # PROTECT makes this impossible; fail loudly if it ever happens
+                raise Variant.DoesNotExist(f"Variant {reservation.variant_id} does not exist")
+            released += reservation.quantity
+        StockReservation.objects.filter(pk__in=[r.pk for r in active]).update(
+            status=StockReservation.Status.RELEASED
+        )
+    return released
 
 
 def adjust_stock(*, variant_id: int, delta: int, reason: str, actor: str) -> None:

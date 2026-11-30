@@ -276,8 +276,10 @@ class TestCheckoutUsesTheCart:
 
         assert response.redirect_chain == [("/cart/", 302)]
         assert "The price of Kettle changed from ৳1,000 to ৳1,200." in response.content.decode()
-        # Seen it once; now checkout opens.
-        assert shopper.get("/checkout/").status_code == 200
+        # Seen it once; now checkout opens (at its first step, ORD-1).
+        response = shopper.get("/checkout/", follow=True)
+        assert response.redirect_chain == [("/checkout/address/", 302)]
+        assert response.status_code == 200
 
 
 class TestStores:

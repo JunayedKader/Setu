@@ -1,11 +1,15 @@
-"""orders.services: placing orders (ORD-2, ORD-3, ORD-4), shipping (SHP-1/2), mark_paid."""
+"""orders.services: placing orders (ORD-2, ORD-3, ORD-4), shipping (SHP-1/2), payment methods and
+the COD limit (PAY-10), mark_paid, confirm_cod, and the expiry job (INV-2, INV-5)."""
 
 import re
+from datetime import datetime, timedelta
 
 import pytest
+from django.conf import settings
+from django.utils import timezone
 
 from apps.inventory.models import StockReservation
-from apps.orders import services
+from apps.orders import services, tasks
 from apps.orders.models import Order
 from tests import factories as f
 
@@ -134,3 +138,246 @@ class TestMarkPaid:
 
         with pytest.raises(services.InvalidTransition):
             services.mark_paid(order_id=order.pk, actor="a", reason="r")
+
+
+def _cod(lines: list[tuple[int, int]], zone: services.Zone = "dhaka") -> Order:
+    return services.place_order(
+        lines=lines, contact=CONTACT, shipping_address=ADDRESS, zone=zone, payment_method="cod"
+    )
+
+
+def _reservation_ttl(order: Order) -> timedelta:
+    return StockReservation.objects.get(order=order).expires_at - order.created_at
+
+
+class TestQuote:
+    def test_total_is_subtotal_plus_zone_shipping(self) -> None:
+        price = services.quote(subtotal_paisa=100_000, zone="outside")
+        assert (price.subtotal_paisa, price.shipping_paisa, price.total_paisa) == (
+            100_000,
+            12_000,
+            112_000,
+        )
+
+    @pytest.mark.parametrize(
+        ("total", "available"),
+        [(1_000_000, True), (1_000_001, False), (6_000, True)],  # PAY-10: up to ৳10,000
+    )
+    def test_cod_up_to_10000(self, total: int, available: bool) -> None:
+        assert services.cod_available(total) is available
+
+    def test_cod_limit_applies_to_the_total(self) -> None:
+        # Shipping is free from ৳3,000, so near the COD limit the subtotal is the total.
+        assert services.quote(subtotal_paisa=1_000_000, zone="outside").cod_available
+        assert not services.quote(subtotal_paisa=1_000_100, zone="outside").cod_available
+
+
+class TestPaymentMethods:
+    def test_online_order_holds_stock_for_15_minutes(self) -> None:
+        order = _place([(f.VariantFactory.create().pk, 1)])
+
+        assert order.payment_method == "online"
+        assert order.status == Order.Status.PENDING_PAYMENT
+        assert timedelta(minutes=14, seconds=59) < _reservation_ttl(order) <= timedelta(minutes=15)
+
+    def test_cod_order_awaits_confirmation_and_holds_stock_for_24_hours(self) -> None:
+        variant = f.VariantFactory.create(stock=3)
+        order = _cod([(variant.pk, 2)])
+
+        assert (order.payment_method, order.status) == ("cod", "pending_confirmation")
+        assert order.status_events.get().to_status == "pending_confirmation"
+        assert timedelta(hours=23, minutes=59) < _reservation_ttl(order) <= timedelta(hours=24)
+        variant.refresh_from_db()
+        assert variant.stock == 1
+
+    def test_cod_exactly_at_the_limit_is_accepted(self) -> None:
+        variant = f.VariantFactory.create(price_paisa=500_000, stock=5)
+        assert _cod([(variant.pk, 2)]).total_paisa == 1_000_000  # free shipping
+
+    def test_cod_above_the_limit_is_refused_and_creates_nothing(self) -> None:
+        variant = f.VariantFactory.create(price_paisa=500_001, stock=5)
+
+        with pytest.raises(services.CodNotAvailable):
+            _cod([(variant.pk, 2)])
+
+        assert not Order.objects.exists()
+        variant.refresh_from_db()
+        assert variant.stock == 5
+
+    def test_unknown_payment_method_is_refused(self) -> None:
+        with pytest.raises(ValueError):
+            services.place_order(
+                lines=[(f.VariantFactory.create().pk, 1)],
+                contact=CONTACT,
+                shipping_address=ADDRESS,
+                zone="dhaka",
+                payment_method="barter",
+            )
+
+
+class TestConfirmCod:
+    def test_confirms_and_commits_stock(self) -> None:
+        variant = f.VariantFactory.create(stock=3)
+        order = _cod([(variant.pk, 1)])
+
+        assert services.confirm_cod(order_id=order.pk, actor="staff@example.com")
+
+        order.refresh_from_db()
+        assert order.status == Order.Status.CONFIRMED
+        assert StockReservation.objects.get(order=order).status == "committed"
+        event = order.status_events.last()
+        assert event is not None
+        assert (event.from_status, event.to_status, event.actor) == (
+            "pending_confirmation",
+            "confirmed",
+            "staff@example.com",
+        )
+        variant.refresh_from_db()
+        assert variant.stock == 2
+
+    def test_second_confirmation_changes_nothing(self) -> None:
+        order = _cod([(f.VariantFactory.create().pk, 1)])
+        services.confirm_cod(order_id=order.pk, actor="s")
+
+        assert services.confirm_cod(order_id=order.pk, actor="s") is False
+        assert order.status_events.count() == 2
+
+    @pytest.mark.parametrize("status", [Order.Status.PENDING_PAYMENT, Order.Status.CANCELLED])
+    def test_only_pending_cod_orders_can_be_confirmed(self, status: str) -> None:
+        order = f.OrderFactory.create(status=status)
+
+        with pytest.raises(services.InvalidTransition):
+            services.confirm_cod(order_id=order.pk, actor="s")
+
+
+class TestTransitions:
+    @pytest.mark.parametrize(
+        ("from_status", "to_status"),
+        [
+            (Order.Status.PENDING_PAYMENT, Order.Status.CONFIRMED),
+            (Order.Status.PENDING_CONFIRMATION, Order.Status.PAID),
+            (Order.Status.PENDING_CONFIRMATION, Order.Status.EXPIRED),
+            (Order.Status.EXPIRED, Order.Status.PAID),
+            (Order.Status.CANCELLED, Order.Status.CONFIRMED),
+        ],
+    )
+    def test_illegal_transitions_raise(self, from_status: str, to_status: str) -> None:
+        order = f.OrderFactory.create(status=from_status)
+
+        with pytest.raises(services.InvalidTransition):
+            services._transition(order, to_status, actor="a", reason="r")
+
+        order.refresh_from_db()
+        assert order.status == from_status
+        assert not order.status_events.exists()
+
+
+class TestExpiry:
+    def test_unpaid_online_order_expires_after_15_minutes_and_releases_stock(self) -> None:
+        variant = f.VariantFactory.create(stock=3)
+        order = _place([(variant.pk, 2)])
+        placed = order.created_at
+
+        assert services.expire_stale_orders(now=placed + timedelta(minutes=14)) == 0
+        assert services.expire_stale_orders(now=placed + timedelta(minutes=15, seconds=1)) == 1
+
+        order.refresh_from_db()
+        assert order.status == Order.Status.EXPIRED
+        event = order.status_events.last()
+        assert event is not None
+        assert (event.from_status, event.to_status, event.actor) == (
+            "pending_payment",
+            "expired",
+            "system:expiry",
+        )
+        assert StockReservation.objects.get(order=order).status == "released"
+        variant.refresh_from_db()
+        assert variant.stock == 3
+
+    def test_unconfirmed_cod_order_is_cancelled_after_24_hours(self) -> None:
+        variant = f.VariantFactory.create(stock=3)
+        order = _cod([(variant.pk, 1)])
+        placed = order.created_at
+
+        assert services.expire_stale_orders(now=placed + timedelta(hours=23)) == 0
+        assert services.expire_stale_orders(now=placed + timedelta(hours=24, seconds=1)) == 1
+
+        order.refresh_from_db()
+        assert order.status == Order.Status.CANCELLED
+        event = order.status_events.last()
+        assert event is not None
+        assert (event.actor, event.reason) == ("system:expiry", "not confirmed within 24 hours")
+        variant.refresh_from_db()
+        assert variant.stock == 3
+
+    def test_paid_and_confirmed_orders_are_left_alone(self) -> None:
+        variant = f.VariantFactory.create(stock=5)
+        paid, confirmed = _place([(variant.pk, 1)]), _cod([(variant.pk, 1)])
+        services.mark_paid(order_id=paid.pk, actor="a", reason="r")
+        services.confirm_cod(order_id=confirmed.pk, actor="s")
+
+        assert services.expire_stale_orders(now=timezone.now() + timedelta(days=2)) == 0
+
+        paid.refresh_from_db()
+        confirmed.refresh_from_db()
+        assert (paid.status, confirmed.status) == ("paid", "confirmed")
+        variant.refresh_from_db()
+        assert variant.stock == 3
+
+    def test_running_twice_changes_nothing_the_second_time(self) -> None:
+        variant = f.VariantFactory.create(stock=2)
+        order = _place([(variant.pk, 1)])
+        later = timezone.now() + timedelta(hours=1)
+        services.expire_stale_orders(now=later)
+
+        assert services.expire_stale_orders(now=later) == 0
+        assert services.expire_order(order_id=order.pk, now=later) is False
+        assert order.status_events.count() == 2
+        variant.refresh_from_db()
+        assert variant.stock == 2
+
+    def test_an_order_whose_time_has_not_come_is_not_expired(self) -> None:
+        order = _place([(f.VariantFactory.create().pk, 1)])
+
+        assert services.expire_order(order_id=order.pk) is False
+        order.refresh_from_db()
+        assert order.status == Order.Status.PENDING_PAYMENT
+
+    def test_a_late_payment_cannot_revive_an_expired_order(self) -> None:
+        order = _place([(f.VariantFactory.create().pk, 1)])
+        services.expire_stale_orders(now=timezone.now() + timedelta(hours=1))
+
+        with pytest.raises(services.InvalidTransition):
+            services.mark_paid(order_id=order.pk, actor="a", reason="r")
+
+    def test_one_failing_order_does_not_stop_the_others(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        first, second = (_place([(f.VariantFactory.create().pk, 1)]) for _ in range(2))
+        real = services.expire_order
+
+        def flaky(*, order_id: int, now: datetime | None = None) -> bool:
+            if order_id == first.pk:
+                raise RuntimeError("boom")
+            return real(order_id=order_id, now=now)
+
+        monkeypatch.setattr(services, "expire_order", flaky)
+
+        assert services.expire_stale_orders(now=timezone.now() + timedelta(hours=1)) == 1
+        second.refresh_from_db()
+        assert second.status == Order.Status.EXPIRED
+
+    def test_beat_runs_the_job_every_minute(self) -> None:
+        entry = settings.CELERY_BEAT_SCHEDULE["expire-reservations"]
+        assert entry == {"task": "apps.orders.tasks.expire_reservations", "schedule": 60.0}
+        assert tasks.expire_reservations.name == entry["task"]
+
+    def test_the_task_runs_the_job(self) -> None:
+        order = _place([(f.VariantFactory.create().pk, 1)])
+        StockReservation.objects.filter(order=order).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+
+        assert tasks.expire_reservations.delay().get() == 1
+        order.refresh_from_db()
+        assert order.status == Order.Status.EXPIRED

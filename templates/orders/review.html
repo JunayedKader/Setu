@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% load money %}
+{% block title %}Checkout: review · Setu{% endblock %}
+{% block content %}
+  <h1>Checkout</h1>
+  {% include "orders/_steps.html" with current=4 %}
+  <h2>Review your order</h2>
+  <table>
+    <thead><tr><th scope="col">Item</th><th scope="col">Qty</th><th scope="col">Total</th></tr></thead>
+    <tbody>
+      {% for line in lines %}
+        <tr><td>{{ line.product_name }} ({{ line.sku }})</td><td>{{ line.quantity }}</td><td>{{ line.line_total_paisa|taka }}</td></tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr><th scope="row" colspan="2">Subtotal</th><td>{{ quote.subtotal_paisa|taka }}</td></tr>
+      <tr><th scope="row" colspan="2">Shipping ({{ zone_label }})</th><td>{% if quote.shipping_paisa %}{{ quote.shipping_paisa|taka }}{% else %}Free{% endif %}</td></tr>
+      <tr><th scope="row" colspan="2">Total</th><td>{{ quote.total_paisa|taka }}</td></tr>
+    </tfoot>
+  </table>
+  <h3>Deliver to <a href="{% url 'orders:address' %}">(change)</a></h3>
+  <address>
+    {{ address.name }}<br>{{ address.address_line }}<br>{{ address.area }}, {{ address.district }}<br>{{ address.phone }}
+  </address>
+  <p>Order emails go to {{ contact.email }}.</p>
+  <h3>Payment <a href="{% url 'orders:payment' %}">(change)</a></h3>
+  <p>{{ payment_label }}</p>
+  <form method="post">
+    {% csrf_token %}
+    <button type="submit">{% if is_cod %}Place order{% else %}Place order and pay{% endif %}</button>
+  </form>
+{% endblock %}
