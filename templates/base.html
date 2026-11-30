@@ -5,35 +5,58 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Setu{% endblock %}</title>
+  {# Design system (Phase 8): tokens first, then components that use them. Plain CSS, served by WhiteNoise. #}
+  <link rel="stylesheet" href="{% static 'css/tokens.css' %}">
+  <link rel="stylesheet" href="{% static 'css/components.css' %}">
+  {% block extra_head %}{% endblock %}
   {# htmx 2.0.11, served from our own static files (no CDN; fits the Phase 10 CSP). #}
   <script src="{% static 'js/htmx.min.js' %}" defer></script>
+  <script src="{% static 'js/setu.js' %}" defer></script>
 </head>
 <body>
-  {# Walking skeleton: deliberately unstyled. The design system arrives in Phase 8. #}
-  <header>
-    <nav aria-label="Main">
-      <a href="{% url 'catalog:product_list' %}">Setu</a> ·
-      <a href="{% url 'cart:detail' %}">Cart</a> ·
-      {% if user.is_authenticated %}
-        <a href="{% url 'accounts:account' %}">Account</a>
-        <form method="post" action="{% url 'accounts:logout' %}" style="display:inline">
-          {% csrf_token %}<button type="submit">Log out</button>
-        </form>
-      {% else %}
-        <a href="{% url 'accounts:login' %}">Log in</a> ·
-        <a href="{% url 'accounts:register' %}">Register</a>
-      {% endif %}
-    </nav>
+  <a class="skip-link" href="#main">Skip to content</a>
+  {% with section=request.resolver_match.namespace %}
+  <header class="site-header">
+    <div class="container site-header__bar">
+      <a class="brand" href="{% url 'catalog:product_list' %}">
+        {% include "components/logo.svg" %}
+        Setu
+      </a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="{% url 'catalog:product_list' %}"{% if section == "catalog" %} aria-current="page"{% endif %}>Products</a>
+        <a href="{% url 'cart:detail' %}"{% if section == "cart" %} aria-current="page"{% endif %}>Cart</a>
+        {% if user.is_authenticated %}
+          <a href="{% url 'accounts:account' %}"{% if section == "accounts" or section == "order_pages" %} aria-current="page"{% endif %}>Account</a>
+          <form class="inline-form" method="post" action="{% url 'accounts:logout' %}">
+            {% csrf_token %}<button class="btn btn--link" type="submit">Log out</button>
+          </form>
+        {% else %}
+          <a href="{% url 'accounts:login' %}">Log in</a>
+          <a class="btn btn--primary btn--sm" href="{% url 'accounts:register' %}">Register</a>
+        {% endif %}
+      </nav>
+    </div>
     {% if user.is_authenticated and not user.email_verified %}
-      <p role="note">Please verify your email address to place orders.
-        <a href="{% url 'accounts:account' %}">Resend the link</a></p>
+      <div class="site-banner" role="note"><p class="container">Please verify your email address to place orders.
+        <a href="{% url 'accounts:account' %}">Resend the link</a></p></div>
     {% endif %}
   </header>
-  {% if messages %}
-    <ul role="status">
-      {% for message in messages %}<li>{{ message }}</li>{% endfor %}
-    </ul>
-  {% endif %}
-  <main>{% block content %}{% endblock %}</main>
+  {% endwith %}
+
+  <main id="main" class="site-main" tabindex="-1">
+    <div class="container">
+      {# Filled by static/js/setu.js when an HTMX request fails (5xx or no connection). #}
+      <div id="htmx-error" class="alert alert--error" role="alert" hidden></div>
+      {% include "components/messages.html" %}
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container cluster cluster--between">
+      <p>Setu · সেতু — prices in Bangladeshi taka (৳).</p>
+      <p>A portfolio project. No real payments.</p>
+    </div>
+  </footer>
 </body>
 </html>

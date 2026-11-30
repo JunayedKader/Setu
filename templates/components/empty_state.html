@@ -1,0 +1,9 @@
+{% comment %}
+Empty state: what's missing, and the next step.
+`{% include "components/empty_state.html" with title="Your cart is empty" text="…" action_url=… action_label="Browse products" %}`
+{% endcomment %}
+<div class="empty-state" data-empty-state>
+  <p class="empty-state__title">{{ title }}</p>
+  {% if text %}<p class="empty-state__text">{{ text }}</p>{% endif %}
+  {% if action_url %}<p><a class="btn btn--primary" href="{{ action_url }}">{{ action_label }}</a></p>{% endif %}
+</div>

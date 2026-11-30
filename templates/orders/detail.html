@@ -2,56 +2,83 @@
 {% load money %}
 {% block title %}Order {{ order.number }} · Setu{% endblock %}
 {% block content %}
-  <h1>Order {{ order.number }}</h1>
-  <p>Placed {{ order.created_at|date:"j M Y, H:i" }} · Status: <strong>{{ order.get_status_display }}</strong>
-    · {{ order.get_payment_method_display }}</p>
-
-  <h2>Items</h2>
-  <table>
-    <thead><tr><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Price</th><th scope="col">Total</th></tr></thead>
-    <tbody>
-      {% for item in items %}
-        <tr>
-          <td>{{ item.product_name }} ({{ item.sku }})</td>
-          <td>{{ item.quantity }}</td>
-          <td>{{ item.unit_price_paisa|taka }}</td>
-          <td>{{ item.line_total_paisa|taka }}</td>
-        </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <p>Subtotal: {{ order.subtotal_paisa|taka }}<br>
-    Shipping: {% if order.shipping_paisa %}{{ order.shipping_paisa|taka }}{% else %}Free{% endif %}<br>
-    <strong>Total: {{ order.total_paisa|taka }}</strong></p>
-
-  <h2>Delivery address</h2>
-  <address>
-    {{ order.shipping_address.name }}<br>
-    {{ order.shipping_address.address_line }}<br>
-    {{ order.shipping_address.area }}, {{ order.shipping_address.district }}<br>
-    {{ order.contact_phone }}
-  </address>
-
-  <h2>Status history</h2>
-  {# ORD-6. Staff names and internal reasons stay in the admin. #}
-  <ol>
-    {% for event in events %}
-      <li><time datetime="{{ event.created_at|date:'c' }}">{{ event.created_at|date:"j M Y, H:i" }}</time>:
-        {{ event.get_to_status_display }}</li>
-    {% endfor %}
-  </ol>
-
-  {% if can_cancel %}
-    <form method="post" action="{{ cancel_url }}">
-      {% csrf_token %}
-      <button type="submit">Cancel this order</button>
-    </form>
-  {% endif %}
   {% if reorder_url %}
-    <form method="post" action="{{ reorder_url }}">
-      {% csrf_token %}
-      <button type="submit">Order these items again</button>
-    </form>
-    <p><a href="{% url 'order_pages:list' %}">All your orders</a></p>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+      <li><a href="{% url 'accounts:account' %}">Your account</a></li>
+      <li><a href="{% url 'order_pages:list' %}">Orders</a></li>
+      <li><span aria-current="page">{{ order.number }}</span></li>
+    </ol></nav>
   {% endif %}
+  <div class="cluster cluster--between page-head">
+    <h1>Order {{ order.number }}</h1>
+    {% include "components/status_badge.html" with status=order.status label=order.get_status_display %}
+  </div>
+  <p class="text-muted">Placed {{ order.created_at|date:"j M Y, H:i" }} · {{ order.get_payment_method_display }}</p>
+
+  <div class="layout-summary">
+    <div class="stack">
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th scope="col">Item</th><th scope="col" class="num">Quantity</th><th scope="col" class="num">Price</th><th scope="col" class="num">Total</th></tr></thead>
+          <tbody>
+            {% for item in items %}
+              <tr>
+                <td>{{ item.product_name }}<div class="text-sm text-muted">SKU {{ item.sku }}</div></td>
+                <td class="num">{{ item.quantity }}</td>
+                <td class="num">{{ item.unit_price_paisa|taka }}</td>
+                <td class="num">{{ item.line_total_paisa|taka }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <section aria-labelledby="h-history">
+        <h2 id="h-history">Status history</h2>
+        {# ORD-6. Staff names and internal reasons stay in the admin. #}
+        <ol class="timeline">
+          {% for event in events %}
+            <li><time datetime="{{ event.created_at|date:'c' }}">{{ event.created_at|date:"j M Y, H:i" }}</time>
+              <span>{{ event.get_to_status_display }}</span></li>
+          {% endfor %}
+        </ol>
+      </section>
+    </div>
+
+    <div class="stack">
+      <div class="card"><div class="card__body">
+        <h2 class="card__title">Total</h2>
+        <dl class="summary">
+          <dt>Subtotal</dt><dd>{{ order.subtotal_paisa|taka }}</dd>
+          <dt>Delivery</dt><dd>{% if order.shipping_paisa %}{{ order.shipping_paisa|taka }}{% else %}Free{% endif %}</dd>
+          <dt class="summary__total">Total</dt><dd class="summary__total">{{ order.total_paisa|taka }}</dd>
+        </dl>
+      </div></div>
+      <div class="card"><div class="card__body">
+        <h2 class="card__title">Delivery address</h2>
+        <address>
+          {{ order.shipping_address.name }}<br>
+          {{ order.shipping_address.address_line }}<br>
+          {{ order.shipping_address.area }}, {{ order.shipping_address.district }}<br>
+          {{ order.contact_phone }}
+        </address>
+      </div></div>
+      {% if can_cancel or reorder_url %}
+        <div class="stack-sm">
+          {% if reorder_url %}
+            <form method="post" action="{{ reorder_url }}">
+              {% csrf_token %}
+              <button class="btn btn--primary btn--block" type="submit">Order these items again</button>
+            </form>
+          {% endif %}
+          {% if can_cancel %}
+            <form method="post" action="{{ cancel_url }}">
+              {% csrf_token %}
+              <button class="btn btn--danger btn--block" type="submit">Cancel this order</button>
+            </form>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+  </div>
 {% endblock %}

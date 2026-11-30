@@ -1,2 +1,2 @@
 {# HTMX response to "Add to cart" on the product page (CRT-5). #}
-{% if error %}<span role="alert">{{ error }}</span>{% else %}Added to cart · <a href="{% url 'cart:detail' %}">View cart</a>{% endif %}
+{% if error %}<span class="add-to-cart__error" role="alert">{{ error }}</span>{% else %}<span class="add-to-cart__ok">Added to cart · <a href="{% url 'cart:detail' %}">View cart</a></span>{% endif %}

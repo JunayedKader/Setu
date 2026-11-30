@@ -90,7 +90,9 @@ class TestMerge:
         messages = _login(client)
 
         assert _saved() == {variant.pk: 5}
-        assert messages == ["Only 5 of Blue Shirt are available, so the quantity is now 5."]
+        assert messages == [
+            "Only 5 of Blue Shirt (Size: M) are available, so the quantity is now 5."
+        ]
 
     def test_sum_is_capped_at_the_per_line_limit(self, client: Client, customer: User) -> None:
         variant = f.VariantFactory.create(stock=50, product__name="Socks")
@@ -100,7 +102,9 @@ class TestMerge:
         messages = _login(client)
 
         assert _saved() == {variant.pk: 10}
-        assert messages == ["You can have at most 10 of Socks, so the quantity is now 10."]
+        assert messages == [
+            "You can have at most 10 of Socks (Size: M), so the quantity is now 10."
+        ]
 
     def test_line_that_went_out_of_stock_is_dropped_and_reported(
         self, client: Client, customer: User
@@ -112,7 +116,7 @@ class TestMerge:
         messages = _login(client)
 
         assert _saved() == {}
-        assert messages == ["Last Lamp is out of stock and was removed from your cart."]
+        assert messages == ["Last Lamp (Size: M) is out of stock and was removed from your cart."]
 
     def test_deactivated_product_is_dropped_as_no_longer_available(
         self, client: Client, customer: User
@@ -125,7 +129,9 @@ class TestMerge:
         messages = _login(client)
 
         assert _saved() == {}
-        assert messages == ["Old Mug is no longer available and was removed from your cart."]
+        assert messages == [
+            "Old Mug (Size: M) is no longer available and was removed from your cart."
+        ]
 
     def test_empty_guest_cart_leaves_the_customer_cart_alone(
         self, client: Client, customer: User

@@ -1,9 +1,9 @@
-{# ORD-1 progress. `current` is the step number (1-4). Earlier steps link back for edits. #}
-<nav aria-label="Checkout steps">
+{# ORD-1 progress (steps component). `current` is the step number (1-4). Earlier steps link back for edits. #}
+<nav class="steps" aria-label="Checkout steps">
   <ol>
-    <li>{% if current > 1 %}<a href="{% url 'orders:address' %}">Address</a>{% else %}<span {% if current == 1 %}aria-current="step"{% endif %}>Address</span>{% endif %}</li>
-    <li>{% if current > 2 %}<a href="{% url 'orders:shipping' %}">Shipping</a>{% else %}<span {% if current == 2 %}aria-current="step"{% endif %}>Shipping</span>{% endif %}</li>
-    <li>{% if current > 3 %}<a href="{% url 'orders:payment' %}">Payment</a>{% else %}<span {% if current == 3 %}aria-current="step"{% endif %}>Payment</span>{% endif %}</li>
-    <li><span {% if current == 4 %}aria-current="step"{% endif %}>Review</span></li>
+    <li class="{% if current > 1 %}is-done{% elif current == 1 %}is-current{% endif %}">{% if current > 1 %}<a href="{% url 'orders:address' %}">Address</a>{% else %}<span {% if current == 1 %}aria-current="step"{% endif %}>Address</span>{% endif %}</li>
+    <li class="{% if current > 2 %}is-done{% elif current == 2 %}is-current{% endif %}">{% if current > 2 %}<a href="{% url 'orders:shipping' %}">Shipping</a>{% else %}<span {% if current == 2 %}aria-current="step"{% endif %}>Shipping</span>{% endif %}</li>
+    <li class="{% if current > 3 %}is-done{% elif current == 3 %}is-current{% endif %}">{% if current > 3 %}<a href="{% url 'orders:payment' %}">Payment</a>{% else %}<span {% if current == 3 %}aria-current="step"{% endif %}>Payment</span>{% endif %}</li>
+    <li class="{% if current == 4 %}is-current{% endif %}"><span {% if current == 4 %}aria-current="step"{% endif %}>Review</span></li>
   </ol>
 </nav>

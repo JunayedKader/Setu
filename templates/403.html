@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Not allowed · Setu{% endblock %}
+{% block content %}
+  <div class="error-page">
+    <p class="error-page__code">Error 403</p>
+    <h1>You can't open this page</h1>
+    <p class="text-muted">If you think you should, try logging in with a different account.</p>
+    <p><a class="btn btn--primary" href="{% url 'catalog:product_list' %}">Browse products</a></p>
+  </div>
+{% endblock %}

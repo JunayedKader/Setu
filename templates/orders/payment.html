@@ -2,25 +2,31 @@
 {% load money %}
 {% block title %}Checkout: payment · Setu{% endblock %}
 {% block content %}
-  <h1>Checkout</h1>
-  {% include "orders/_steps.html" with current=3 %}
-  <form method="post" novalidate>
-    {% csrf_token %}
-    <fieldset>
-      <legend>Payment method</legend>
-      {{ form.payment_method.errors }}
-      {% for value, label in options %}
-        <p>
-          <input type="radio" name="payment_method" id="pm-{{ value }}" value="{{ value }}"
-                 {% if selected == value %}checked{% endif %} required>
-          <label for="pm-{{ value }}">{{ label }}</label>
-        </p>
-      {% endfor %}
-    </fieldset>
-    {% if not quote.cod_available %}
-      <p>Cash on delivery is available for orders up to {{ cod_max_paisa|taka }}.</p>
-    {% endif %}
-    <p>Total: {{ quote.total_paisa|taka }}</p>
-    <button type="submit">Review order</button>
-  </form>
+  <div class="page-medium">
+    <h1>Checkout</h1>
+    {% include "orders/_steps.html" with current=3 %}
+    <form class="form" method="post" novalidate>
+      {% csrf_token %}
+      <fieldset{% if form.payment_method.errors %} aria-describedby="payment_method_error"{% endif %}>
+        <legend>How would you like to pay?</legend>
+        {% if form.payment_method.errors %}<ul class="field__errors" id="payment_method_error">{% for e in form.payment_method.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+        <div class="radio-cards">
+          {% for value, label in options %}
+            {% if value == "cod" %}
+              {% include "components/radio_card.html" with name="payment_method" id="pm-"|add:value value=value title=label hint="Pay the delivery person in cash when the parcel arrives. We call to confirm the order first." %}
+            {% else %}
+              {% include "components/radio_card.html" with name="payment_method" id="pm-"|add:value value=value title=label hint="You'll go to the payment provider's page to pay, then come back here." %}
+            {% endif %}
+          {% endfor %}
+        </div>
+      </fieldset>
+      {% if not quote.cod_available %}
+        <div class="alert alert--info">Cash on delivery is available for orders up to {{ cod_max_paisa|taka }}.</div>
+      {% endif %}
+      <dl class="summary">
+        <dt class="summary__total">Total</dt><dd class="summary__total">{{ quote.total_paisa|taka }}</dd>
+      </dl>
+      <div class="form-actions"><button class="btn btn--primary" type="submit">Review order</button></div>
+    </form>
+  </div>
 {% endblock %}

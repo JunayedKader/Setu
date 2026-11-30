@@ -1,0 +1,8 @@
+{# Django messages as alerts (level tag → tone). role="status" so screen readers announce them politely. #}
+{% if messages %}
+  <ul class="messages" role="status">
+    {% for message in messages %}
+      <li class="alert alert--{% if message.tags == 'error' %}error{% elif message.tags == 'warning' %}warning{% elif message.tags == 'success' %}success{% else %}info{% endif %}">{{ message }}</li>
+    {% endfor %}
+  </ul>
+{% endif %}

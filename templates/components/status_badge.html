@@ -1,0 +1,16 @@
+{% comment %}
+Order or payment status as a badge. `{% include "components/status_badge.html" with status=order.status label=order.get_status_display %}`
+The label always says the status in words; the colour only groups them:
+  waiting on someone (warning) · in progress (info) · done (success) · ended without delivery (danger) · closed (neutral)
+{% endcomment %}
+{% if status == "pending_payment" or status == "pending_confirmation" or status == "pending" or status == "needs_review" %}
+  {% include "components/badge.html" with tone="warning" label=label %}
+{% elif status == "paid" or status == "confirmed" or status == "packed" or status == "shipped" %}
+  {% include "components/badge.html" with tone="info" label=label %}
+{% elif status == "delivered" or status == "succeeded" %}
+  {% include "components/badge.html" with tone="success" label=label %}
+{% elif status == "cancelled" or status == "expired" or status == "failed" %}
+  {% include "components/badge.html" with tone="danger" label=label %}
+{% else %}
+  {% include "components/badge.html" with tone="neutral" label=label %}
+{% endif %}

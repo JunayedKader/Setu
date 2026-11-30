@@ -29,6 +29,8 @@ DJANGO_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
+    # Django's own widget templates, for the TemplatesSetting form renderer (FORM_RENDERER below).
+    "django.forms",
     # Must come before staticfiles so runserver doesn't serve static files itself.
     "whitenoise.runserver_nostatic",
     "django.contrib.staticfiles",
@@ -72,6 +74,9 @@ TEMPLATES = [
         },
     },
 ]
+# Phase 8: every `{{ form }}` renders through templates/components/ (labels, help, errors).
+# See config/forms.py.
+FORM_RENDERER = "config.forms.SetuFormRenderer"
 
 # --------------------------------------------------------------------------- data stores
 # DATABASE_URL, e.g. postgres://setu:setu@postgres:5432/setu

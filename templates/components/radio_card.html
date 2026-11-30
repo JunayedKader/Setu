@@ -1,0 +1,13 @@
+{% comment %}
+Radio card: a native radio inside a large clickable label. Group them in <fieldset><legend>… <div class="radio-cards">.
+`{% include "components/radio_card.html" with name="zone" value=value id="zone-dhaka" title="Inside Dhaka" aside="৳60" checked=True %}`
+Checked when `checked` is true, or when `selected` (from the context) equals `value`.
+{% endcomment %}
+<label class="radio-card" for="{{ id }}">
+  <input type="radio" name="{{ name }}" id="{{ id }}" value="{{ value }}"{% if checked %} checked{% elif selected and selected == value %} checked{% endif %}{% if disabled %} disabled{% else %} required{% endif %}>
+  <span class="radio-card__body">
+    <span class="radio-card__title">{{ title }}</span>
+    {% if hint %}<span class="radio-card__hint">{{ hint }}</span>{% endif %}
+  </span>
+  {% if aside %}<span class="radio-card__aside">{{ aside }}</span>{% endif %}
+</label>

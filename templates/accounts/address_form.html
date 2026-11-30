@@ -1,11 +1,21 @@
 {% extends "base.html" %}
 {% block title %}{% if creating %}Add address{% else %}Edit address{% endif %} · Setu{% endblock %}
 {% block content %}
-  <h1>{% if creating %}Add an address{% else %}Edit address{% endif %}</h1>
-  <form method="post" novalidate>
-    {% csrf_token %}
-    {{ form.as_p }}
-    <button type="submit">Save</button>
-  </form>
-  <p><a href="{% url 'accounts:address_list' %}">Back to address book</a></p>
+  <div class="page-narrow">
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+      <li><a href="{% url 'accounts:account' %}">Your account</a></li>
+      <li><a href="{% url 'accounts:address_list' %}">Address book</a></li>
+    </ol></nav>
+    <h1>{% if creating %}Add an address{% else %}Edit address{% endif %}</h1>
+    <div class="card"><div class="card__body">
+      <form class="form" method="post" novalidate>
+        {% csrf_token %}
+        {{ form }}
+        <div class="form-actions">
+          <button class="btn btn--primary" type="submit">Save</button>
+          <a href="{% url 'accounts:address_list' %}">Cancel</a>
+        </div>
+      </form>
+    </div></div>
+  </div>
 {% endblock %}

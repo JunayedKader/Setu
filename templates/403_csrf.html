@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Please try again · Setu{% endblock %}
+{% block content %}
+  {# Django's CSRF failure view uses this template. The usual cause is a form left open too long or opened in another tab. #}
+  <div class="error-page">
+    <p class="error-page__code">Error 403</p>
+    <h1>That form has expired</h1>
+    <p class="text-muted">For your security we couldn't accept it. Go back, reload the page and send it again.</p>
+    <p><a class="btn btn--primary" href="{% url 'catalog:product_list' %}">Browse products</a></p>
+  </div>
+{% endblock %}

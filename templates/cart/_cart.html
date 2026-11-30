@@ -1,43 +1,61 @@
 {% load money %}
 {# The cart body: rendered inside cart.html, and on its own as the HTMX response (CRT-5). #}
-{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if error %}<div class="alert alert--error" role="alert">{{ error }}</div>{% endif %}
 {% if cart.warnings %}
-  <ul role="status" data-cart-warnings>
-    {% for w in cart.warnings %}<li>{{ w.text }}</li>{% endfor %}
-  </ul>
+  <div class="alert alert--warning">
+    <ul role="status" data-cart-warnings>
+      {% for w in cart.warnings %}<li>{{ w.text }}</li>{% endfor %}
+    </ul>
+  </div>
 {% endif %}
 {% if cart.lines %}
-  <table>
-    <thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Total</th><th></th></tr></thead>
-    <tbody>
-      {% for line in cart.lines %}
-        <tr>
-          <td><a href="{% url 'catalog:product_detail' line.product_slug %}">{{ line.product_name }}</a> ({{ line.sku }})</td>
-          <td>
-            <form method="post" action="{% url 'cart:update' line.variant_id %}"
-                  hx-post="{% url 'cart:update' line.variant_id %}" hx-target="#cart">
-              {% csrf_token %}
-              <label for="qty-{{ line.variant_id }}">Quantity</label>
-              <input id="qty-{{ line.variant_id }}" type="number" name="quantity"
-                     value="{{ line.quantity }}" min="1" max="{{ line.max_quantity }}">
-              <button type="submit">Update</button>
-            </form>
-          </td>
-          <td>{{ line.unit_price_paisa|taka }}</td>
-          <td>{{ line.line_total_paisa|taka }}</td>
-          <td>
-            <form method="post" action="{% url 'cart:remove' line.variant_id %}"
-                  hx-post="{% url 'cart:remove' line.variant_id %}" hx-target="#cart">
-              {% csrf_token %}
-              <button type="submit">Remove</button>
-            </form>
-          </td>
-        </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <p>Subtotal: <strong data-subtotal>{{ cart.subtotal_paisa|taka }}</strong></p>
-  <p><a href="{% url 'orders:checkout' %}">Checkout</a></p>
+  <div class="layout-summary">
+    <div class="table-wrap">
+      <table class="table cart-table">
+        <thead><tr><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col" class="num">Price</th><th scope="col" class="num">Total</th></tr></thead>
+        <tbody>
+          {% for line in cart.lines %}
+            <tr>
+              <td>
+                <a href="{% url 'catalog:product_detail' line.product_slug %}">{{ line.product_name }}</a>
+                <div class="text-sm text-muted">{% if line.variant_label %}{{ line.variant_label }} · {% endif %}SKU {{ line.sku }}</div>
+              </td>
+              <td>
+                <div class="cluster cart-qty">
+                  <form class="cluster" method="post" action="{% url 'cart:update' line.variant_id %}"
+                        hx-post="{% url 'cart:update' line.variant_id %}" hx-target="#cart" hx-indicator="#cart" hx-disabled-elt="find button">
+                    {% csrf_token %}
+                    <label class="visually-hidden" for="qty-{{ line.variant_id }}">Quantity of {{ line.product_name }}</label>
+                    <input class="input input--qty" id="qty-{{ line.variant_id }}" type="number" name="quantity"
+                           value="{{ line.quantity }}" min="1" max="{{ line.max_quantity }}" inputmode="numeric">
+                    <button class="btn btn--sm" type="submit">Update</button>
+                  </form>
+                  <form method="post" action="{% url 'cart:remove' line.variant_id %}"
+                        hx-post="{% url 'cart:remove' line.variant_id %}" hx-target="#cart" hx-indicator="#cart" hx-disabled-elt="find button">
+                    {% csrf_token %}
+                    <button class="btn btn--link btn--sm btn--danger-text" type="submit">Remove<span class="visually-hidden"> {{ line.product_name }}</span></button>
+                  </form>
+                </div>
+              </td>
+              <td class="num">{{ line.unit_price_paisa|taka }}</td>
+              <td class="num">{{ line.line_total_paisa|taka }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card"><div class="card__body">
+      <h2 class="card__title">Summary</h2>
+      <dl class="summary">
+        <dt class="summary__total">Subtotal</dt><dd class="summary__total"><strong data-subtotal>{{ cart.subtotal_paisa|taka }}</strong></dd>
+      </dl>
+      <p class="text-sm text-muted">Delivery is added at checkout, once we know where it's going.</p>
+      <a class="btn btn--primary btn--block" href="{% url 'orders:checkout' %}">Checkout</a>
+      <p class="text-sm text-center"><a href="{% url 'catalog:product_list' %}">Continue shopping</a></p>
+    </div></div>
+  </div>
 {% else %}
-  <p>Your cart is empty.</p>
+  {% url 'catalog:product_list' as products_url %}
+  {% include "components/empty_state.html" with title="Your cart is empty" text="Anything you add from a product page shows up here." action_url=products_url action_label="Browse products" %}
 {% endif %}

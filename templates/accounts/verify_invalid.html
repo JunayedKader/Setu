@@ -1,14 +1,16 @@
 {% extends "base.html" %}
 {% block title %}Link not valid · Setu{% endblock %}
 {% block content %}
-  <h1>This verification link isn't valid</h1>
-  <p>It may have expired (links last 3 days) or been copied incompletely.</p>
-  {% if user.is_authenticated %}
-    <form method="post" action="{% url 'accounts:resend_verification' %}">
-      {% csrf_token %}
-      <button type="submit">Send a new verification link</button>
-    </form>
-  {% else %}
-    <p><a href="{% url 'accounts:login' %}">Log in</a> to get a new link.</p>
-  {% endif %}
+  <div class="page-narrow">
+    <h1>This verification link isn't valid</h1>
+    <div class="alert alert--warning">It may have expired (links last 3 days) or been copied incompletely.</div>
+    {% if user.is_authenticated %}
+      <form method="post" action="{% url 'accounts:resend_verification' %}">
+        {% csrf_token %}
+        <button class="btn btn--primary" type="submit">Send a new verification link</button>
+      </form>
+    {% else %}
+      <p><a class="btn btn--primary" href="{% url 'accounts:login' %}">Log in</a> to get a new link.</p>
+    {% endif %}
+  </div>
 {% endblock %}

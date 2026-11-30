@@ -1,0 +1,11 @@
+{% comment %}
+Renders a whole form's fields: `{{ form }}` (config.forms.SetuFormRenderer). The <form> tag, CSRF token and
+buttons stay in the page. Form-wide errors come first as an error alert; each field renders components/field.html.
+{% endcomment %}
+{% if errors %}
+  <div class="alert alert--error form-errors" role="alert">
+    <div>{% if errors|length == 1 %}{{ errors.0 }}{% else %}<ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}</div>
+  </div>
+{% endif %}
+{% for field, errors in fields %}{{ field.as_field_group }}{% endfor %}
+{% for field in hidden_fields %}{{ field }}{% endfor %}

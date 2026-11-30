@@ -2,10 +2,17 @@
 {% load money %}
 {% block title %}Order {{ order.number }} · Setu{% endblock %}
 {% block content %}
-  <h1>Thank you! Order {{ order.number }} is placed</h1>
-  <p>Total to pay on delivery: {{ order.total_paisa|taka }}.</p>
-  {# INV-5: staff confirm COD orders within 24 hours, or the order is cancelled. #}
-  <p>We'll contact you to confirm your order within 24 hours.</p>
-  <p>Status: {{ order.status_label }}</p>
-  <p><a href="{% url 'catalog:product_list' %}">Continue shopping</a></p>
+  <div class="page-medium stack">
+    <div class="alert alert--success"><div><span class="alert__title">Thank you! Order {{ order.number }} is placed</span>
+      We've emailed you the details.</div></div>
+    <div class="card"><div class="card__body">
+      <dl class="summary">
+        <dt>Status</dt><dd>{{ order.status_label }}</dd>
+        <dt class="summary__total">To pay on delivery</dt><dd class="summary__total">{{ order.total_paisa|taka }}</dd>
+      </dl>
+      {# INV-5: staff confirm COD orders within 24 hours, or the order is cancelled. #}
+      <p>We'll contact you to confirm your order within 24 hours. Please keep your phone nearby.</p>
+    </div></div>
+    <p><a class="btn" href="{% url 'catalog:product_list' %}">Continue shopping</a></p>
+  </div>
 {% endblock %}

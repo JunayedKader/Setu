@@ -2,18 +2,27 @@
 {% block title %}Your account · Setu{% endblock %}
 {% block content %}
   <h1>Your account</h1>
-  <p>Email: {{ account.email }}
-    {% if account.email_verified %}(verified){% else %}(<strong>not verified</strong>){% endif %}
-  </p>
-  {% if not account.email_verified %}
-    <p>Verify your email to place orders. Didn't get the link?</p>
-    <form method="post" action="{% url 'accounts:resend_verification' %}">
-      {% csrf_token %}
-      <button type="submit">Send a new verification link</button>
-    </form>
-  {% endif %}
-  <ul>
-    <li><a href="{% url 'order_pages:list' %}">Your orders</a></li>
-    <li><a href="{% url 'accounts:address_list' %}">Address book</a></li>
-  </ul>
+  <div class="grid account-grid">
+    <div class="card"><div class="card__body">
+      <h2 class="card__title">Email</h2>
+      <p class="cluster break-anywhere">{{ account.email }}
+        {% if account.email_verified %}{% include "components/badge.html" with tone="success" label="Verified" %}{% else %}{% include "components/badge.html" with tone="warning" label="Not verified" %}{% endif %}
+      </p>
+      {% if not account.email_verified %}
+        <p class="text-sm">Verify your email to place orders. Didn't get the link?</p>
+        <form method="post" action="{% url 'accounts:resend_verification' %}">
+          {% csrf_token %}
+          <button class="btn btn--sm" type="submit">Send a new verification link</button>
+        </form>
+      {% endif %}
+    </div></div>
+    <div class="card"><div class="card__body">
+      <h2 class="card__title"><a href="{% url 'order_pages:list' %}">Your orders</a></h2>
+      <p class="text-sm text-muted">Track deliveries, cancel an order that hasn't been confirmed yet, or order again.</p>
+    </div></div>
+    <div class="card"><div class="card__body">
+      <h2 class="card__title"><a href="{% url 'accounts:address_list' %}">Address book</a></h2>
+      <p class="text-sm text-muted">Saved addresses show up at checkout.</p>
+    </div></div>
+  </div>
 {% endblock %}

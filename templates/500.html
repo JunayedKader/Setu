@@ -1,0 +1,27 @@
+<!doctype html>
+{% load static %}
+{# Standalone on purpose: Django renders 500.html without a request context, and the error may come from #}
+{# the database or a template, so this page uses no context, no URL lookups and no includes. #}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Something went wrong · Setu</title>
+  <link rel="stylesheet" href="{% static 'css/tokens.css' %}">
+  <link rel="stylesheet" href="{% static 'css/components.css' %}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container site-header__bar"><a class="brand" href="/">Setu</a></div>
+  </header>
+  <main class="site-main">
+    <div class="container error-page">
+      <p class="error-page__code">Error 500</p>
+      <h1>Something went wrong on our side</h1>
+      <p class="text-muted">Please try again in a few minutes. If you were placing an order, check your email for an
+        order confirmation before ordering again.</p>
+      <p><a class="btn btn--primary" href="/">Back to the shop</a></p>
+    </div>
+  </main>
+</body>
+</html>
