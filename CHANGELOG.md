@@ -5,6 +5,33 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 3 — Catalog (and object storage for Phase 0)
+
+#### Added
+- SeaweedFS (S3-compatible object storage) in Compose: runs as a non-root user, access rules generated from `.env`
+  (the app may read/write one bucket; anonymous visitors may only read), bucket created at startup.
+- Product images stored through `django-storages` (S3 backend) and served by nginx at `/media/` (read-only,
+  cached for a day).
+- CAT-1: category tree limited to two levels (service and admin).
+- CAT-4: product list filters (category incl. subcategories, price range in ৳, in stock), sorting (newest,
+  price low→high / high→low) and pagination (24 per page), all in the query string.
+- CAT-5: stock labels "In stock", "Only N left" (N ≤ 5), "Out of stock"; sale prices shown struck through.
+- CAT-6: full-text search on name and description (Postgres generated `tsvector` column, GIN index, ranked).
+- CAT-7: 400 px JPEG thumbnails made by a Celery task after upload.
+- Django admin for categories, products (with variant and image inlines) and variants; a stock-adjustment admin
+  that changes stock only through `inventory.services` and keeps a read-only audit log.
+- `make seed`: 48 demo products in 6 categories with generated images, every stock state and some sale prices.
+- Migration `catalog.0002`; new dependency `django-storages[s3]` (with boto3); new env vars `S3_ENDPOINT_URL`,
+  `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `MEDIA_DOMAIN`, `MEDIA_URL_PROTOCOL`. 57 new tests (249 total),
+  including query-count checks for the list and detail pages.
+
+#### Changed
+- The MinIO placeholder in Compose (and its `MINIO_*` env vars) is replaced by SeaweedFS.
+
+#### Fixed
+- nginx answered 502 after `make up` recreated the web container (it kept the old IP); it now re-resolves
+  service names.
+
 ### Phase 2 — Accounts
 
 #### Added

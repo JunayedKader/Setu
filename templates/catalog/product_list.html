@@ -1,11 +1,62 @@
 {% extends "base.html" %}
+{% load money %}
+{% block title %}{% if current_category %}{{ current_category.name }}{% else %}Products{% endif %} · Setu{% endblock %}
 {% block content %}
-  <h1>Products</h1>
+  {# Unstyled until the design system (Phase 9); HTMX filters come then too. #}
+  <h1>{% if current_category %}{{ current_category.name }}{% else %}Products{% endif %}</h1>
+
+  <nav aria-label="Categories">
+    <ul>
+      <li><a href="{% url 'catalog:product_list' %}">All products</a></li>
+      {% for top in categories %}
+        <li>
+          <a href="?category={{ top.slug }}">{{ top.name }}</a>
+          {% if top.children.all %}
+            <ul>
+              {% for child in top.children.all %}
+                <li><a href="?category={{ child.slug }}">{{ child.name }}</a></li>
+              {% endfor %}
+            </ul>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </nav>
+
+  <form method="get" role="search" aria-label="Search and filter products">
+    {% if filters.category_slug %}<input type="hidden" name="category" value="{{ filters.category_slug }}">{% endif %}
+    {{ form.q.label_tag }} {{ form.q }} {{ form.q.errors }}
+    {{ form.min_price.label_tag }} {{ form.min_price }} {{ form.min_price.errors }}
+    {{ form.max_price.label_tag }} {{ form.max_price }} {{ form.max_price.errors }}
+    {{ form.in_stock }} {{ form.in_stock.label_tag }}
+    {{ form.sort.label_tag }} {{ form.sort }}
+    <button type="submit">Apply</button>
+  </form>
+
+  <p>{{ page.paginator.count }} product{{ page.paginator.count|pluralize }}</p>
+
   <ul>
     {% for product in products %}
-      <li><a href="{% url 'catalog:product_detail' product.slug %}">{{ product.name }}</a></li>
+      <li>
+        <a href="{% url 'catalog:product_detail' product.slug %}">
+          {% with image=product.primary_image %}
+            {% if image %}<img src="{{ image.display_url }}" alt="{{ image.alt_text }}" width="200" height="200" loading="lazy">{% endif %}
+          {% endwith %}
+          {{ product.name }}
+        </a>
+        — from {{ product.min_price_paisa|taka }}
+        {% if not product.in_stock %}— Out of stock{% endif %}
+      </li>
     {% empty %}
-      <li>No products yet. Run <code>make seed</code>.</li>
+      <li>No products match. {% if not request.GET %}Run <code>make seed</code>.{% endif %}</li>
     {% endfor %}
   </ul>
+
+  {% if page.has_other_pages %}
+    <nav aria-label="Pages">
+      {% if page.has_previous %}<a href="?{% if querystring %}{{ querystring }}&amp;{% endif %}page={{ page.previous_page_number }}" rel="prev">Previous</a>{% endif %}
+      Page {{ page.number }} of {{ page.paginator.num_pages }}
+      {% if page.has_next %}<a href="?{% if querystring %}{{ querystring }}&amp;{% endif %}page={{ page.next_page_number }}" rel="next">Next</a>{% endif %}
+    </nav>
+  {% endif %}
 {% endblock %}

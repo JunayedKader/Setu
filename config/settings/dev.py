@@ -1,7 +1,7 @@
 """Local development (Docker Compose). Values come from .env via docker compose."""
 
 from .base import *  # noqa: F403
-from .base import INSTALLED_APPS, env
+from .base import INSTALLED_APPS, S3_STORAGE_OPTIONS, env
 
 DEBUG = env.bool("DJANGO_DEBUG", default=True)
 
@@ -20,8 +20,18 @@ TRUSTED_PROXY_COUNT = env.int("TRUSTED_PROXY_COUNT", default=1)
 EMAIL_HOST = env.str("EMAIL_HOST", default="mailpit")
 EMAIL_PORT = env.int("EMAIL_PORT", default=1025)
 
-# Plain storage in dev: no need to run collectstatic before every start.
+# Uploads go to SeaweedFS in Compose. The dummy keys match the fallbacks in docker-compose.yml,
+# so a .env created before Phase 3 still works.
+S3_STORAGE_OPTIONS = {
+    **S3_STORAGE_OPTIONS,
+    "endpoint_url": env.str("S3_ENDPOINT_URL", default="http://seaweedfs:8333"),
+    "access_key": env.str("S3_ACCESS_KEY", default="dev-only-s3-access-key"),
+    "secret_key": env.str("S3_SECRET_KEY", default="dev-only-s3-secret-key"),
+    "custom_domain": env.str("MEDIA_DOMAIN", default="localhost/media"),
+    "url_protocol": env.str("MEDIA_URL_PROTOCOL", default="http:"),  # no TLS in local dev
+}
+# Plain static storage in dev: no need to run collectstatic before every start.
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "default": {"BACKEND": "storages.backends.s3.S3Storage", "OPTIONS": S3_STORAGE_OPTIONS},
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 }

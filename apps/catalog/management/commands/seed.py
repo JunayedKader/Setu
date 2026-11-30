@@ -8,11 +8,16 @@ from apps.catalog import services
 
 
 class Command(BaseCommand):
-    help = "Load demo data: one category, one product, one variant with stock."
+    help = "Load demo data: the demo product plus ~50 products in 6 categories, with images."
 
     def handle(self, *args: Any, **options: Any) -> None:
-        result = services.seed_demo_catalog()
-        if result.created:
-            self.stdout.write(self.style.SUCCESS("Seeded the demo catalog."))
+        demo = services.seed_demo_catalog()
+        created = services.seed_catalog()
+        if demo.created or created:
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f"Seeded {created} catalog product(s); thumbnails are made by the worker."
+                )
+            )
         else:
             self.stdout.write("Demo catalog already present; nothing changed.")
