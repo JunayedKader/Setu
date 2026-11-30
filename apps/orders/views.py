@@ -15,7 +15,15 @@ UNVERIFIED_MESSAGE = "Please verify your email address before placing an order."
 
 
 def checkout(request: HttpRequest) -> HttpResponse:
-    lines = cart_services.lines(request.session)
+    cart_service = cart_services.CartService.for_request(request)
+    cart = cart_service.view()
+    if cart.warnings:
+        # CRT-4: the cart changed since the customer last saw it (price, stock, availability).
+        # Show what changed on the cart page before anything is ordered.
+        for warning in cart.warnings:
+            messages.warning(request, warning.text)
+        return redirect("cart:detail")
+    lines = cart.lines
     if not lines:
         messages.info(request, "Your cart is empty.")
         return redirect("cart:detail")
@@ -49,13 +57,20 @@ def checkout(request: HttpRequest) -> HttpResponse:
             messages.error(request, UNVERIFIED_MESSAGE)
             return redirect("accounts:account")
         except services.LinesUnavailable as exc:
+            # Stock or availability changed between the cart check above and the reservation
+            # (another customer was faster). The cart page shows exactly what changed.
             unavailable = {line.sku for line in lines if line.variant_id in exc.variant_ids}
-            messages.error(request, f"Not enough stock for: {', '.join(sorted(unavailable))}.")
+            messages.error(
+                request,
+                f"Some items just sold out or became unavailable: {', '.join(sorted(unavailable))}."
+                " Please review your cart.",
+            )
             return redirect("cart:detail")
-        cart_services.clear(request.session)
+        cart_service.clear()
         return redirect(payment_url)
 
-    subtotal = sum(line.line_total_paisa for line in lines)
     return render(
-        request, "orders/checkout.html", {"form": form, "lines": lines, "subtotal_paisa": subtotal}
+        request,
+        "orders/checkout.html",
+        {"form": form, "lines": lines, "subtotal_paisa": cart.subtotal_paisa},
     )

@@ -9,6 +9,7 @@ from django.test import Client
 from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from apps.inventory.models import StockReservation
+from apps.orders import services as order_services
 from apps.orders.models import Order
 from apps.payments import services as payment_services
 from apps.payments.models import Payment
@@ -78,15 +79,41 @@ def test_full_fake_purchase(
 
 
 def test_checkout_fails_cleanly_when_stock_ran_out(client: Client) -> None:
-    variant = f.VariantFactory.create(stock=2, sku="LAST-ONES")
+    variant = f.VariantFactory.create(stock=2, sku="LAST-ONES", product__name="Lamp")
     client.post("/cart/add/", {"variant_id": variant.pk, "quantity": 2})
-    # Someone else buys them between cart and checkout.
+    # Someone else buys one between cart and checkout.
     type(variant).objects.filter(pk=variant.pk).update(stock=1)
 
     response = client.post("/checkout/", CHECKOUT, follow=True)
 
+    # Back on the cart page, told why, with the line reduced to what's left (CRT-3/CRT-4).
     assert not Order.objects.exists()
-    assert "LAST-ONES" in response.content.decode()
+    assert response.redirect_chain == [("/cart/", 302)]
+    page = response.content.decode()
+    assert "Only 1 of Lamp are available, so the quantity is now 1." in page
+    assert "LAST-ONES" in page
+    lines = response.context["cart"].lines
+    assert [(line.variant_id, line.quantity) for line in lines] == [(variant.pk, 1)]
+
+
+def test_checkout_reports_stock_lost_during_the_reservation(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The cart check passed, but another customer reserved the last units a moment later.
+    variant = f.VariantFactory.create(stock=2, sku="RACED")
+    client.post("/cart/add/", {"variant_id": variant.pk, "quantity": 2})
+
+    def sold_out(**kwargs: object) -> Order:
+        raise order_services.LinesUnavailable([variant.pk])
+
+    monkeypatch.setattr(order_services, "place_order", sold_out)
+
+    response = client.post("/checkout/", CHECKOUT, follow=True)
+
+    assert not Order.objects.exists()
+    assert response.redirect_chain == [("/cart/", 302)]
+    assert "Some items just sold out or became unavailable: RACED." in response.content.decode()
+    assert response.context["cart"].lines  # the cart is kept
 
 
 def test_payment_start_failure_rolls_back_the_order_and_keeps_the_cart(
@@ -107,7 +134,8 @@ def test_payment_start_failure_rolls_back_the_order_and_keeps_the_cart(
     assert not StockReservation.objects.exists()
     variant.refresh_from_db()
     assert variant.stock == 5
-    assert client.session["cart"] == {str(variant.pk): 2}
+    lines = client.get("/cart/").context["cart"].lines
+    assert [(line.variant_id, line.quantity) for line in lines] == [(variant.pk, 2)]
 
 
 def test_cannot_add_out_of_stock_variant(client: Client) -> None:

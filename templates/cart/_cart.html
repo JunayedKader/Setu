@@ -1,0 +1,43 @@
+{% load money %}
+{# The cart body: rendered inside cart.html, and on its own as the HTMX response (CRT-5). #}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if cart.warnings %}
+  <ul role="status" data-cart-warnings>
+    {% for w in cart.warnings %}<li>{{ w.text }}</li>{% endfor %}
+  </ul>
+{% endif %}
+{% if cart.lines %}
+  <table>
+    <thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Total</th><th></th></tr></thead>
+    <tbody>
+      {% for line in cart.lines %}
+        <tr>
+          <td><a href="{% url 'catalog:product_detail' line.product_slug %}">{{ line.product_name }}</a> ({{ line.sku }})</td>
+          <td>
+            <form method="post" action="{% url 'cart:update' line.variant_id %}"
+                  hx-post="{% url 'cart:update' line.variant_id %}" hx-target="#cart">
+              {% csrf_token %}
+              <label for="qty-{{ line.variant_id }}">Quantity</label>
+              <input id="qty-{{ line.variant_id }}" type="number" name="quantity"
+                     value="{{ line.quantity }}" min="1" max="{{ line.max_quantity }}">
+              <button type="submit">Update</button>
+            </form>
+          </td>
+          <td>{{ line.unit_price_paisa|taka }}</td>
+          <td>{{ line.line_total_paisa|taka }}</td>
+          <td>
+            <form method="post" action="{% url 'cart:remove' line.variant_id %}"
+                  hx-post="{% url 'cart:remove' line.variant_id %}" hx-target="#cart">
+              {% csrf_token %}
+              <button type="submit">Remove</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p>Subtotal: <strong data-subtotal>{{ cart.subtotal_paisa|taka }}</strong></p>
+  <p><a href="{% url 'orders:checkout' %}">Checkout</a></p>
+{% else %}
+  <p>Your cart is empty.</p>
+{% endif %}

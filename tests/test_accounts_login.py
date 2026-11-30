@@ -84,12 +84,15 @@ def test_login_ignores_an_external_next(client: Client) -> None:
     assert response["Location"] == "/accounts/"
 
 
-def test_login_keeps_the_session_cart(client: Client) -> None:
+def test_login_keeps_the_guest_cart(client: Client) -> None:
+    # Since Phase 4 the guest cart is merged into the customer's database cart on login
+    # (CRT-2, tests/test_cart_merge.py); what matters here is that nothing is lost.
     variant = f.VariantFactory.create(stock=5)
     f.UserFactory.create(email="a@example.com", password=STRONG_PASSWORD)
     client.post("/cart/add/", {"variant_id": variant.pk, "quantity": 1})
     client.post("/accounts/login/", {"email": "a@example.com", "password": STRONG_PASSWORD})
-    assert client.session["cart"] == {str(variant.pk): 1}
+    lines = client.get("/cart/").context["cart"].lines
+    assert [(line.variant_id, line.quantity) for line in lines] == [(variant.pk, 1)]
 
 
 def test_logout_is_post_only(client: Client) -> None:
