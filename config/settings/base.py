@@ -123,14 +123,30 @@ TIME_ZONE = "Asia/Dhaka"  # display time
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]
+
+# --------------------------------------------------------------------------- media (uploads)
+# Product images live in S3-compatible object storage (django-storages): SeaweedFS in Compose and
+# on k3s. Django uploads with its own key; browsers read anonymously through the proxy at
+# MEDIA_DOMAIN (nginx `/media/` → the bucket), so image URLs are plain and cacheable.
+S3_STORAGE_OPTIONS = {
+    "endpoint_url": env.str("S3_ENDPOINT_URL", default=""),  # e.g. http://seaweedfs:8333
+    "access_key": env.str("S3_ACCESS_KEY", default=""),
+    "secret_key": env.str("S3_SECRET_KEY", default=""),
+    "bucket_name": env.str("S3_BUCKET", default="setu-media"),
+    "region_name": "us-east-1",  # SeaweedFS ignores it, but boto3 needs one for signing
+    "addressing_style": "path",  # http://host/bucket/key; no wildcard DNS needed
+    "signature_version": "s3v4",
+    "querystring_auth": False,  # public, unsigned URLs (the bucket is anonymous read-only)
+    "file_overwrite": False,  # a name clash gets a new name; stored files never change
+    "default_acl": None,  # access comes from the bucket's rules, not per-object ACLs
+    "custom_domain": env.str("MEDIA_DOMAIN", default=""),  # e.g. localhost/media
+    "url_protocol": env.str("MEDIA_URL_PROTOCOL", default="https:"),
+}
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "default": {"BACKEND": "storages.backends.s3.S3Storage", "OPTIONS": S3_STORAGE_OPTIONS},
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
-
-# Uploaded files (product images). Object storage replaces the filesystem in Phase 3.
-MEDIA_URL = "media/"
-MEDIA_ROOT = BASE_DIR / "media"
+MEDIA_URL = "/media/"
 
 # --------------------------------------------------------------------------- payments
 # HMAC secret for the `fake` provider's webhooks. Empty means the fake provider rejects every

@@ -2,12 +2,26 @@
 {% load money %}
 {% block title %}{{ product.name }} · Setu{% endblock %}
 {% block content %}
+  <p>
+    <a href="{% url 'catalog:product_list' %}">Products</a>
+    {% if product.category.parent %} › <a href="{% url 'catalog:product_list' %}?category={{ product.category.parent.slug }}">{{ product.category.parent.name }}</a>{% endif %}
+    › <a href="{% url 'catalog:product_list' %}?category={{ product.category.slug }}">{{ product.category.name }}</a>
+  </p>
   <h1>{{ product.name }}</h1>
+
+  {% for image in product.images.all %}
+    <img src="{{ image.image.url }}" alt="{{ image.alt_text }}" width="400" height="400"{% if not forloop.first %} loading="lazy"{% endif %}>
+  {% endfor %}
+
   <p>{{ product.description }}</p>
+
   <ul>
     {% for variant in product.variants.all %}
       <li>
-        {{ variant.sku }} — {{ variant.price_paisa|taka }}
+        {% if variant.attributes_label %}{{ variant.attributes_label }} — {% endif %}
+        {% if variant.is_on_sale %}<s>{{ variant.compare_at_price_paisa|taka }}</s>{% endif %}
+        <strong>{{ variant.price_paisa|taka }}</strong>
+        — <span data-availability="{{ variant.availability }}">{{ variant.availability_label }}</span>
         {% if variant.stock > 0 %}
           <form method="post" action="{% url 'cart:add' %}">
             {% csrf_token %}
@@ -16,8 +30,6 @@
             <input id="qty-{{ variant.pk }}" type="number" name="quantity" value="1" min="1" max="10">
             <button type="submit">Add to cart</button>
           </form>
-        {% else %}
-          — Out of stock
         {% endif %}
       </li>
     {% endfor %}

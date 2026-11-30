@@ -4,7 +4,7 @@ Full hardening (HSTS, CSP, secure cookies, `check --deploy` clean) lands in Phas
 """
 
 from .base import *  # noqa: F403
-from .base import env
+from .base import S3_STORAGE_OPTIONS, env
 
 DEBUG = False
 ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS")  # required: no default
@@ -17,3 +17,16 @@ CSRF_COOKIE_SECURE = True
 # Required: behind the gateway, REMOTE_ADDR is the gateway for every request, so the default of 0
 # would put all visitors in one login rate-limit bucket (ACC-6). Usually 1 on Kubernetes.
 TRUSTED_PROXY_COUNT = env.int("TRUSTED_PROXY_COUNT")
+
+# Object storage: required, no defaults.
+S3_STORAGE_OPTIONS = {
+    **S3_STORAGE_OPTIONS,
+    "endpoint_url": env.str("S3_ENDPOINT_URL"),
+    "access_key": env.str("S3_ACCESS_KEY"),
+    "secret_key": env.str("S3_SECRET_KEY"),
+    "custom_domain": env.str("MEDIA_DOMAIN"),
+}
+STORAGES = {
+    "default": {"BACKEND": "storages.backends.s3.S3Storage", "OPTIONS": S3_STORAGE_OPTIONS},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+}
