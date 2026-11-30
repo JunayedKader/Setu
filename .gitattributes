@@ -1,0 +1,17 @@
+# Store and check out every text file with LF line endings, whatever the OS.
+# The repo was once copied from Windows and picked up CRLF; this stops that recurring.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF (none yet; listed so the rule is obvious).
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary files: never touch line endings or try to diff them.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary

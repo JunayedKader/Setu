@@ -1,0 +1,14 @@
+from django.contrib import admin
+from django.urls import include, path
+
+from config import health
+
+urlpatterns = [
+    path("healthz", health.healthz, name="healthz"),
+    path("readyz", health.readyz, name="readyz"),
+    path("admin/", admin.site.urls),
+    path("cart/", include("apps.cart.urls")),
+    path("checkout/", include("apps.orders.urls")),
+    path("payments/", include("apps.payments.urls")),
+    path("", include("apps.catalog.urls")),
+]

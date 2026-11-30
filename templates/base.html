@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Setu{% endblock %}</title>
+</head>
+<body>
+  {# Walking skeleton: deliberately unstyled. The design system arrives in Phase 9. #}
+  <header>
+    <nav aria-label="Main">
+      <a href="{% url 'catalog:product_list' %}">Setu</a> ·
+      <a href="{% url 'cart:detail' %}">Cart</a>
+    </nav>
+  </header>
+  {% if messages %}
+    <ul role="status">
+      {% for message in messages %}<li>{{ message }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  <main>{% block content %}{% endblock %}</main>
+</body>
+</html>

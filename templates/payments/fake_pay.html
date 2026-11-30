@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% load money %}
+{% block title %}Fake payment · Setu{% endblock %}
+{% block content %}
+  <h1>Fake payment provider</h1>
+  <p>Order {{ order.number }} — {{ payment.amount_paisa|taka }}</p>
+  <p>This page stands in for a hosted payment page. Nothing is charged.</p>
+  <form method="post">
+    {% csrf_token %}
+    <button type="submit" name="outcome" value="succeed">Pay</button>
+    <button type="submit" name="outcome" value="fail">Simulate failure</button>
+  </form>
+{% endblock %}

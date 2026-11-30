@@ -1,0 +1,139 @@
+# =============================================================================
+# CI — runs on every pull request and every push to main.
+#
+#   lint ──► test ──► build          gitleaks (in parallel)
+#
+# Supply-chain rule: every third-party action is pinned to a full commit SHA,
+# with the human-readable version in a comment. A tag like `v4` can be moved
+# to malicious code by whoever controls the repo; a SHA can't. Dependabot
+# (Phase 11) will bump the SHAs.
+# =============================================================================
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Least privilege: the default GITHUB_TOKEN can only read the repo.
+permissions:
+  contents: read
+
+# A new push to the same branch/PR cancels the run in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Lint: style, formatting and types. Fast and cheap, so it runs first and
+  # stops the pipeline early. Runs on the runner with uv, not in Docker: a
+  # few seconds faster, and the lockfile guarantees the same versions.
+  # ---------------------------------------------------------------------------
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"     # same uv as the Dockerfile
+          python-version: "3.12"
+          enable-cache: true     # caches downloads, keyed on uv.lock
+      - name: Install dependencies (exactly as locked)
+        run: uv sync --frozen
+      - name: ruff check
+        run: uv run ruff check .
+      - name: ruff format --check
+        run: uv run ruff format --check .
+      - name: mypy
+        run: uv run mypy
+
+  # ---------------------------------------------------------------------------
+  # Test: pytest against REAL Postgres and Redis, run as service containers.
+  # Same versions as docker-compose.yml. No mocks for infrastructure: if
+  # /readyz passes here, it talks to real services.
+  # ---------------------------------------------------------------------------
+  test:
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16.16-trixie
+        env:
+          POSTGRES_DB: setu
+          POSTGRES_USER: setu
+          POSTGRES_PASSWORD: setu-ci-password   # throwaway CI database
+        ports: ["5432:5432"]
+        # GitHub waits for the healthcheck before starting the steps.
+        options: >-
+          --health-cmd "pg_isready -U setu -d setu"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7.4.12-bookworm
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgres://setu:setu-ci-password@localhost:5432/setu
+      REDIS_URL: redis://localhost:6379/0
+      DJANGO_SECRET_KEY: ci-only-not-a-secret
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install dependencies (exactly as locked)
+        run: uv sync --frozen
+      - name: Check for missing migrations
+        # Fails if a model changed without a migration (CLAUDE.md rule).
+        run: uv run python manage.py makemigrations --check --dry-run --settings=config.settings.test
+      - name: pytest
+        run: uv run pytest
+
+  # ---------------------------------------------------------------------------
+  # Build: prove the Dockerfile builds. Nothing is pushed yet — Phase 11 adds
+  # Trivy scanning, an SBOM and pushing SHA-tagged images to GHCR.
+  # ---------------------------------------------------------------------------
+  build:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          # Tag with the commit SHA: every build is traceable to its source.
+          tags: setu:${{ github.sha }}
+          # Reuse layers between runs through GitHub's cache.
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ---------------------------------------------------------------------------
+  # gitleaks: scan the whole git history for committed secrets.
+  # Runs the pinned gitleaks container directly rather than gitleaks-action:
+  # same scanner, no licence-key question, and one less third-party action.
+  # ---------------------------------------------------------------------------
+  gitleaks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # full history, not just the latest commit
+      - name: Scan git history for secrets
+        # --user: run as the runner's UID so git inside the container owns the
+        # checkout (otherwise git refuses it as "dubious ownership").
+        run: >
+          docker run --rm --user "$(id -u):$(id -g)"
+          -v "${{ github.workspace }}:/repo" -w /repo
+          ghcr.io/gitleaks/gitleaks:v8.30.1
+          git /repo --redact --verbose --exit-code 1

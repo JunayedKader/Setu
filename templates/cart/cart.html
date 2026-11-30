@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% load money %}
+{% block title %}Cart · Setu{% endblock %}
+{% block content %}
+  <h1>Cart</h1>
+  {% if lines %}
+    <table>
+      <thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead>
+      <tbody>
+        {% for line in lines %}
+          <tr>
+            <td>{{ line.product_name }} ({{ line.sku }})</td>
+            <td>{{ line.quantity }}</td>
+            <td>{{ line.unit_price_paisa|taka }}</td>
+            <td>{{ line.line_total_paisa|taka }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p>Subtotal: {{ subtotal_paisa|taka }}</p>
+    <p><a href="{% url 'orders:checkout' %}">Checkout</a></p>
+  {% else %}
+    <p>Your cart is empty.</p>
+  {% endif %}
+{% endblock %}

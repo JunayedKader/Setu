@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>Products</h1>
+  <ul>
+    {% for product in products %}
+      <li><a href="{% url 'catalog:product_detail' product.slug %}">{{ product.name }}</a></li>
+    {% empty %}
+      <li>No products yet. Run <code>make seed</code>.</li>
+    {% endfor %}
+  </ul>
+{% endblock %}
