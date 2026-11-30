@@ -165,7 +165,7 @@ class TestPlaceOrder:
         assert response["Location"] == f"/payments/fake/pay/{payment.provider_txn_id}/"
         assert Order.objects.get().status == "pending_payment"
 
-    def test_cod_order_is_placed_without_a_payment(self, client: Client) -> None:
+    def test_cod_order_is_placed_with_a_pending_cod_payment(self, client: Client) -> None:
         variant = _cart(client, quantity=2)
 
         response = place(client, payment_method="cod")
@@ -177,7 +177,10 @@ class TestPlaceOrder:
             "pending_confirmation",
             206_000,
         )
-        assert not Payment.objects.exists()
+        # PAY-2: no provider page; the cash is recorded on delivery (Phase 7).
+        payment = Payment.objects.get()
+        assert (payment.order_id, payment.provider, payment.status) == (order.pk, "cod", "pending")
+        assert payment.amount_paisa == order.total_paisa
         assert StockReservation.objects.get(order=order).status == "active"
         variant.refresh_from_db()
         assert variant.stock == 8

@@ -23,6 +23,12 @@ CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"
 TRUSTED_PROXY_COUNT = 0
 
 FAKE_PAYMENT_WEBHOOK_SECRET = "test-only-fake-webhook-secret"  # noqa: S105 — dummy, tests only
+ONLINE_PAYMENT_PROVIDER = "fake"
+SITE_URL = "http://testserver"
+# Dummy store: tests never reach SSLCommerz (tests/test_payments_sslcommerz.py fakes the HTTP).
+SSLCOMMERZ_STORE_ID = "test-store"
+SSLCOMMERZ_STORE_PASSWORD = "test-store-password"  # noqa: S105 — dummy, tests only
+SSLCOMMERZ_SANDBOX = True
 
 # Run Celery tasks inline so tests don't need a worker.
 CELERY_TASK_ALWAYS_EAGER = True

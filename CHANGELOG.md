@@ -5,6 +5,39 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 6 — Payments
+
+#### Added
+- PAY-1/PAY-2: providers `fake`, `sslcommerz` (sandbox by default) and `cod` behind one `PaymentProvider`
+  interface (`create_session`, `verify`, `refund`, plus `query` for reconciliation). Stripe is dropped for v1.
+  Provider HTTP goes through one standard-library helper (`providers/http.py`, HTTPS only, 10 s timeout).
+- SSLCommerz checkout: online orders are sent to SSLCommerz's hosted page when
+  `ONLINE_PAYMENT_PROVIDER=sslcommerz`. If the provider can't be reached, no order is placed and the cart is kept.
+- PAY-3/PAY-5: SSLCommerz IPNs at `/payments/webhook/sslcommerz/`. `verify_sign` is checked in the request (a bad one
+  → 400, logged). Then a Celery task confirms with the validation API (retried with backoff), and only that reply
+  marks the order paid. The return page accepts the provider's cross-site POST and only redirects.
+- PAY-6: a mismatched amount or currency sets the payment to `needs_review` and flags the order for staff
+  (`Order.needs_review`, `review_reason`; admin column and filter).
+- Late or second payments (money for an order that's expired, cancelled or already paid) are refunded
+  automatically and the order is flagged.
+- PAY-7: Celery beat job `reconcile-payments` (every 10 minutes) queries the provider about online payments pending
+  for more than 5 minutes and closes pending payments of expired or cancelled orders.
+- PAY-8: `orders.services.cancel_paid_order` (`paid → cancelled`, committed stock back via the new
+  `inventory.services.restock`) and `payments.services.cancel_and_refund`. The refund runs in a Celery task (5
+  retries, then the order is flagged). New Order admin action: "Cancel selected paid orders and refund them".
+- PAY-9: audit payloads keep the provider's verification reply too; secrets are redacted at every nesting level.
+- "Try again" on the payment return page while the order still awaits payment.
+- COD orders get a pending `cod` Payment when placed (recorded as paid on delivery in Phase 7).
+- Optional Compose profile `tunnel` (Cloudflare quick tunnel) to receive sandbox IPNs locally.
+- New env vars: `ONLINE_PAYMENT_PROVIDER`, `SITE_URL`, `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASSWORD`,
+  `SSLCOMMERZ_SANDBOX`.
+- 86 new tests (492 total), incl. SPEC §3.7 acceptance against recorded sandbox-shaped payloads.
+
+#### Changed
+- An amount mismatch no longer closes the payment as `failed`; it's `needs_review` (the provider may hold the money).
+- A verified success now also applies to a `failed` or `cancelled` payment; a "failed" event never undoes a success.
+- Migrations: `orders.0003` (review flag), `payments.0002` (statuses `needs_review`, `cancelled`).
+
 ### Phase 5 — Checkout + inventory
 
 #### Added

@@ -48,6 +48,10 @@ class Order(models.Model):
     shipping_paisa = models.PositiveBigIntegerField()
     total_paisa = models.PositiveBigIntegerField()
     shipping_address = models.JSONField()  # snapshot at order time
+    # Something needs a human (PAY-6 amount mismatch, a late payment that was refunded, a refund
+    # that failed). Set only through orders.services.flag_for_review.
+    needs_review = models.BooleanField(default=False)
+    review_reason = models.CharField(max_length=255, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

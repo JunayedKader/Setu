@@ -11,7 +11,11 @@ INSTALLED_APPS = [*INSTALLED_APPS, "django_extensions"]
 FAKE_PAYMENT_WEBHOOK_SECRET = env.str(
     "FAKE_PAYMENT_WEBHOOK_SECRET", default="dev-only-fake-webhook-secret"
 )
-ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=["localhost", "127.0.0.1", "web"])
+# `.trycloudflare.com`: the optional tunnel (Compose profile `tunnel`) that brings SSLCommerz
+# sandbox IPNs and return redirects to this laptop.
+ALLOWED_HOSTS = env.list(
+    "DJANGO_ALLOWED_HOSTS", default=["localhost", "127.0.0.1", "web", ".trycloudflare.com"]
+)
 
 # In Compose every request comes through nginx, which appends the client IP to X-Forwarded-For.
 TRUSTED_PROXY_COUNT = env.int("TRUSTED_PROXY_COUNT", default=1)

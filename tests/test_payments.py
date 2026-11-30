@@ -80,22 +80,63 @@ class TestHandleWebhook:
 
         assert _handle(payload) is services.WebhookOutcome.NEEDS_REVIEW
 
-        # Closed as failed (visible, retries stop); the order is never paid (PAY-6).
-        assert _status(payment) == ("failed", "pending_payment")
+        # PAY-6: never paid; the payment waits for staff (the provider may hold the money) and
+        # the order is flagged for review.
+        assert _status(payment) == ("needs_review", "pending_payment")
+        assert payment.order.needs_review
+        assert "amount mismatch" in payment.order.review_reason
         assert payment.events.get().signature_valid
         # The provider's retry is a no-op, not a second chance to be applied.
         assert _handle(payload) is services.WebhookOutcome.DUPLICATE
 
-    def test_payment_for_an_order_no_longer_pending_is_kept_for_review(
-        self, payment: Payment
+    def test_payment_for_an_order_no_longer_pending_is_refunded_and_flagged(
+        self,
+        payment: Payment,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         Order.objects.filter(pk=payment.order_id).update(status=Order.Status.EXPIRED)
 
-        assert _handle(_payload(payment)) is services.WebhookOutcome.NEEDS_REVIEW
+        with django_capture_on_commit_callbacks(execute=True) as callbacks:
+            assert _handle(_payload(payment)) is services.WebhookOutcome.NEEDS_REVIEW
 
-        # The money is recorded and the audit row survives; the order isn't silently revived.
-        assert _status(payment) == ("succeeded", "expired")
-        assert payment.events.get().signature_valid
+        # The order isn't silently revived (its stock may be gone): the money goes back
+        # automatically, staff are told, and the audit rows survive.
+        assert len(callbacks) == 1
+        assert _status(payment) == ("refunded", "expired")
+        assert payment.order.needs_review
+        assert "refunded" in payment.order.review_reason
+        assert payment.events.filter(provider_event_id__startswith="refund:").exists()
+
+    def test_second_successful_payment_for_a_paid_order_is_refunded(
+        self,
+        payment: Payment,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    ) -> None:
+        _handle(_payload(payment))
+        second = f.PaymentFactory.create(order=payment.order)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            outcome = _handle(_payload(second, event_id="evt-2"))
+
+        assert outcome is services.WebhookOutcome.NEEDS_REVIEW
+        assert _status(payment) == ("succeeded", "paid")
+        assert _status(second) == ("refunded", "paid")
+        assert payment.order.status_events.filter(to_status="paid").count() == 1
+
+    def test_success_after_a_failure_on_the_same_page_still_pays(self, payment: Payment) -> None:
+        _handle(_payload(payment, status="failed"))
+
+        assert _handle(_payload(payment, event_id="evt-2")) is services.WebhookOutcome.PROCESSED
+
+        assert _status(payment) == ("succeeded", "paid")
+
+    def test_failure_never_undoes_a_success(self, payment: Payment) -> None:
+        _handle(_payload(payment))
+
+        outcome = _handle(_payload(payment, event_id="evt-2", status="failed"))
+
+        assert outcome is services.WebhookOutcome.DUPLICATE
+        assert _status(payment) == ("succeeded", "paid")
 
     def test_overlong_event_id_is_rejected_not_crashed(self, payment: Payment) -> None:
         assert _handle(_payload(payment, event_id="e" * 101)) is services.WebhookOutcome.REJECTED
@@ -123,6 +164,16 @@ class TestHandleWebhook:
         assert stored["store_passwd"] == "[redacted]"
         assert stored["api_key"] == "[redacted]"
         assert stored["txn_id"] == payment.provider_txn_id
+
+    def test_redaction_reaches_nested_values(self) -> None:
+        redacted = services._redact(
+            {"outer": {"store_passwd": "x", "ok": 1}, "list": [{"verify_sign": "s"}]}
+        )
+
+        assert redacted == {
+            "outer": {"store_passwd": "[redacted]", "ok": 1},
+            "list": [{"verify_sign": "[redacted]"}],
+        }
 
 
 class TestWebhookEndpoint:

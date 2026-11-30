@@ -152,6 +152,16 @@ MEDIA_URL = "/media/"
 # HMAC secret for the `fake` provider's webhooks. Empty means the fake provider rejects every
 # webhook, which is what prod gets unless someone sets it on purpose.
 FAKE_PAYMENT_WEBHOOK_SECRET = env.str("FAKE_PAYMENT_WEBHOOK_SECRET", default="")
+# Which provider checkout's "online payment" uses: `fake` (dev/tests) or `sslcommerz`.
+ONLINE_PAYMENT_PROVIDER = env.str("ONLINE_PAYMENT_PROVIDER", default="fake")
+# Public base URL of the shop, e.g. https://shop.example.com. Providers get absolute return and
+# IPN URLs built from it; locally, set it to a tunnel URL to receive sandbox IPNs.
+SITE_URL = env.str("SITE_URL", default="http://localhost")
+# SSLCommerz store credentials (sandbox ones from developer.sslcommerz.com). Empty = not
+# configured: starting a payment fails cleanly and every IPN is rejected.
+SSLCOMMERZ_STORE_ID = env.str("SSLCOMMERZ_STORE_ID", default="")
+SSLCOMMERZ_STORE_PASSWORD = env.str("SSLCOMMERZ_STORE_PASSWORD", default="")
+SSLCOMMERZ_SANDBOX = env.bool("SSLCOMMERZ_SANDBOX", default=True)
 
 # --------------------------------------------------------------------------- email
 EMAIL_BACKEND = env.str("EMAIL_BACKEND", default="django.core.mail.backends.smtp.EmailBackend")
@@ -175,6 +185,12 @@ CELERY_BEAT_SCHEDULE: dict[str, dict[str, object]] = {
     "expire-reservations": {
         "task": "apps.orders.tasks.expire_reservations",
         "schedule": 60.0,
+    },
+    # PAY-7: every 10 minutes, ask the provider about payments pending for more than 5 minutes
+    # (a lost IPN), and close pending payments whose order ended.
+    "reconcile-payments": {
+        "task": "apps.payments.tasks.reconcile_payments",
+        "schedule": 600.0,
     },
 }
 

@@ -2,62 +2,155 @@
 
 Other apps call these functions; they never touch this app's models directly.
 
-Rule (PAY-3): an order becomes paid only from handle_webhook, after the provider verified the
-event server-side. The browser's return redirect never changes anything.
+Rule (PAY-3): an order becomes paid only from a provider-verified outcome — a webhook/IPN that
+passed verification, or the reconciliation job's query (PAY-7). Both go through _apply(). The
+browser's return redirect never changes anything.
+
+Late or second payments (genuine money for an order that is no longer awaiting payment) are
+refunded automatically and the order is flagged for staff (PLAN.md decision log).
 """
 
 import logging
 import uuid
+from collections.abc import Mapping
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.urls import reverse
+from django.utils import timezone
 
 from apps.orders import selectors as orders_selectors
 from apps.orders import services as orders_services
 from apps.payments.models import Payment, PaymentEvent
-from apps.payments.providers import fake, get_provider
+from apps.payments.providers import ONLINE, fake, get_provider
+from apps.payments.providers.base import ProviderError, SessionRequest, VerifiedEvent
+from apps.payments.providers.cod import CodProvider
 
 logger = logging.getLogger(__name__)
 
-# Keys never stored in the audit log (PAY-9). Matched as substrings, case-insensitively.
-_SECRET_KEY_PARTS = ("pass", "secret", "signature", "token", "key")
+# Keys never stored in the audit log (PAY-9). Matched as substrings, case-insensitively, at
+# every nesting level.
+_SECRET_KEY_PARTS = ("pass", "secret", "sign", "token", "key")
+MAX_ID_LENGTH = 100
+
+# A verified success may still be applied to a payment in these states: a customer can fail
+# and then succeed on the same hosted page, and reconciliation may have closed a payment the
+# customer completed afterwards. Money that really arrived is never ignored.
+_OPEN = frozenset({Payment.Status.PENDING, Payment.Status.FAILED, Payment.Status.CANCELLED})
+# The payment this customer can replace with a new attempt from the return page.
+_RETRYABLE = _OPEN
+
+# PAY-7: payments still pending after this long are checked with the provider.
+RECONCILE_AFTER = timedelta(minutes=5)
 
 
 class WebhookOutcome(StrEnum):
     PROCESSED = "processed"
     DUPLICATE = "duplicate"
     REJECTED = "rejected"  # not genuine / not ours: HTTP 400
-    # Genuine, recorded, but not applied: the order needs a human (PAY-6, late payment). HTTP 200
-    # so the provider stops retrying; the audit rows are kept.
+    # Genuine, recorded, but not applied as a normal payment: the order is flagged for staff
+    # (PAY-6 mismatch, or a late payment that is being refunded). HTTP 200 so the provider
+    # stops retrying; the audit rows are kept.
     NEEDS_REVIEW = "needs_review"
+    # Signature checked; the server-side verification runs in a Celery task. HTTP 200.
+    ACCEPTED = "accepted"
 
 
 class PaymentNotPending(Exception):
     pass
 
 
-def _redact(payload: dict[str, Any]) -> dict[str, Any]:
-    return {
-        k: ("[redacted]" if any(p in k.lower() for p in _SECRET_KEY_PARTS) else v)
-        for k, v in payload.items()
-    }
+class PaymentUnavailable(Exception):
+    """The provider couldn't start a payment right now. Nothing was charged."""
 
 
-def start_payment(*, order_id: int, provider: str = "fake") -> str:
-    """Create a pending Payment for the order and return the provider's redirect URL."""
-    impl = get_provider(provider)
+class CannotRetry(Exception):
+    """This order can't be paid again (it's paid, expired or cancelled)."""
+
+
+def _redact(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            str(k): (
+                "[redacted]" if any(p in str(k).lower() for p in _SECRET_KEY_PARTS) else _redact(v)
+            )
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact(v) for v in value]
+    return value
+
+
+def _absolute(path: str) -> str:
+    return f"{settings.SITE_URL.rstrip('/')}{path}"
+
+
+# ---------------------------------------------------------------------------- starting a payment
+def _new_payment(order_id: int, provider: str) -> Payment:
     order = orders_selectors.order_summary(order_id)
-    payment = Payment.objects.create(
+    return Payment.objects.create(
         order_id=order.id,
-        provider=impl.name,
+        provider=provider,
         provider_txn_id=uuid.uuid4().hex,
         amount_paisa=order.total_paisa,
     )
-    session = impl.create_session(
-        txn_id=payment.provider_txn_id, amount_paisa=payment.amount_paisa, order_number=order.number
-    )
+
+
+def start_payment(*, order_id: int, provider: str | None = None) -> str:
+    """Create a pending Payment for the order and return the provider's redirect URL.
+
+    Calls the provider inside the caller's request (accepted exception to the Celery rule, see
+    the decision log): the customer needs the URL now. Raises PaymentUnavailable if the provider
+    can't be reached; the caller's transaction then rolls back the Payment (and the order).
+    """
+    name = provider or settings.ONLINE_PAYMENT_PROVIDER
+    if name not in ONLINE:
+        raise ValueError(f"{name!r} is not an online payment provider")
+    impl = get_provider(name)
+    payment = _new_payment(order_id, impl.name)
+    order = orders_selectors.order_summary(order_id)
+    contact = orders_selectors.order_contact(order_id)
+    try:
+        session = impl.create_session(
+            SessionRequest(
+                txn_id=payment.provider_txn_id,
+                amount_paisa=payment.amount_paisa,
+                order_number=order.number,
+                customer_name=contact.name,
+                email=contact.email,
+                phone=contact.phone,
+                address_line=contact.address_line,
+                area=contact.area,
+                district=contact.district,
+                return_url=_absolute(reverse("payments:return", args=[payment.provider_txn_id])),
+                notify_url=_absolute(reverse("payments:webhook", args=[impl.name])),
+            )
+        )
+    except ProviderError as exc:
+        raise PaymentUnavailable(str(exc)) from exc
     return session.redirect_url
+
+
+def record_cod_payment(*, order_id: int) -> None:
+    """A COD order's Payment, pending until the courier collects the cash (Phase 7)."""
+    _new_payment(order_id, CodProvider.name)
+
+
+@transaction.atomic
+def retry_payment(*, txn_id: str) -> str:
+    """Start a new attempt for the order of `txn_id`, while it still awaits payment.
+
+    If an earlier attempt turns out to have succeeded too, the extra payment is refunded
+    automatically (late/second payment rule).
+    """
+    previous = Payment.objects.select_for_update().get(provider_txn_id=txn_id)
+    order = orders_selectors.order_summary(previous.order_id)
+    if not order.awaiting_payment or previous.status not in _RETRYABLE:
+        raise CannotRetry(order.number)
+    return start_payment(order_id=order.id, provider=previous.provider)
 
 
 def simulate_fake_payment(*, txn_id: str, succeed: bool) -> None:
@@ -81,83 +174,251 @@ def simulate_fake_payment(*, txn_id: str, succeed: bool) -> None:
     transaction.on_commit(lambda: deliver_fake_webhook.delay(payload, signature))
 
 
+# ---------------------------------------------------------------------------- webhooks / IPNs
+def _log_rejected(provider: str, payload: Mapping[str, Any], why: str) -> WebhookOutcome:
+    """PAY-5: a webhook we don't trust is logged, never acted on, and isn't an idempotency key."""
+    event_id = next(
+        (str(payload[k]) for k in ("event_id", "val_id", "tran_id", "txn_id") if payload.get(k)),
+        "",
+    )
+    PaymentEvent.objects.create(
+        provider=provider,
+        provider_event_id=event_id[:MAX_ID_LENGTH],
+        signature_valid=False,
+        payload=_redact(payload),
+    )
+    logger.warning("Rejected %s webhook: %s", provider, why)
+    return WebhookOutcome.REJECTED
+
+
+def receive_webhook(*, provider: str, payload: dict[str, Any], signature: str) -> WebhookOutcome:
+    """Entry point for the webhook endpoint.
+
+    Providers that verify offline (fake: HMAC) are applied right away. Providers whose
+    verification is a network call (SSLCommerz: validation API) get their signature checked
+    here, then are verified and applied in a Celery task (CLAUDE.md: provider calls run in
+    Celery). Either way, a bad signature is rejected and logged in the request (PAY-5).
+    """
+    impl = get_provider(provider)
+    if not impl.verify_needs_network:
+        return handle_webhook(provider=provider, payload=payload, signature=signature)
+    if not impl.signature_valid(payload, signature):
+        return _log_rejected(provider, payload, "bad signature")
+    from apps.payments.tasks import verify_webhook  # avoid a tasks ↔ services cycle
+
+    transaction.on_commit(lambda: verify_webhook.delay(provider, payload, signature))
+    return WebhookOutcome.ACCEPTED
+
+
 def handle_webhook(*, provider: str, payload: dict[str, Any], signature: str) -> WebhookOutcome:
-    """Verify and apply one provider webhook. Idempotent: replays change nothing (PAY-4)."""
+    """Verify and apply one provider webhook. Idempotent: replays change nothing (PAY-4).
+
+    Raises ProviderError when the provider can't be asked right now (the task retries).
+    """
     impl = get_provider(provider)
     verified = impl.verify(payload, signature)
+    if verified is None:
+        return _log_rejected(provider, payload, "verification failed")
     stored = _redact(payload)
+    if verified.raw:
+        stored["verification"] = _redact(verified.raw)
+    return _apply(provider, verified, stored)
 
-    with transaction.atomic():
-        if verified is None:
-            # Logged (PAY-5) but never acted on. Not part of the idempotency key.
-            PaymentEvent.objects.create(
+
+@transaction.atomic
+def _apply(provider: str, verified: VerifiedEvent, stored: dict[str, Any]) -> WebhookOutcome:
+    """Record one verified outcome and act on it. Shared by webhooks and reconciliation."""
+    try:
+        with transaction.atomic():  # savepoint: a duplicate mustn't break the outer block
+            event = PaymentEvent.objects.create(
                 provider=provider,
-                provider_event_id=str(payload.get("event_id", ""))[:100],
-                signature_valid=False,
+                provider_event_id=verified.event_id,
+                signature_valid=True,
                 payload=stored,
             )
-            logger.warning("Rejected %s webhook: verification failed", provider)
-            return WebhookOutcome.REJECTED
+    except IntegrityError:
+        logger.info("Duplicate %s event %s ignored", provider, verified.event_id)
+        return WebhookOutcome.DUPLICATE
 
-        try:
-            with transaction.atomic():  # savepoint: a duplicate mustn't break the outer block
-                event = PaymentEvent.objects.create(
-                    provider=provider,
-                    provider_event_id=verified.event_id,
-                    signature_valid=True,
-                    payload=stored,
-                )
-        except IntegrityError:
-            logger.info("Duplicate %s webhook %s ignored", provider, verified.event_id)
-            return WebhookOutcome.DUPLICATE
+    payment = (
+        Payment.objects.select_for_update()
+        .filter(provider=provider, provider_txn_id=verified.txn_id)
+        .first()
+    )
+    if payment is None:
+        logger.warning("Rejected %s event: unknown transaction", provider)
+        return WebhookOutcome.REJECTED
+    event.payment = payment
+    event.save(update_fields=["payment"])
 
-        payment = (
-            Payment.objects.select_for_update()
-            .filter(provider=provider, provider_txn_id=verified.txn_id)
-            .first()
-        )
-        if payment is None:
-            logger.warning("Rejected %s webhook: unknown transaction", provider)
-            return WebhookOutcome.REJECTED
-        event.payment = payment
-        event.save(update_fields=["payment"])
-
+    if not verified.succeeded:
         if payment.status != Payment.Status.PENDING:
-            # A different event for a transaction we already settled.
-            return WebhookOutcome.DUPLICATE
-
-        if not verified.succeeded:
-            payment.status = Payment.Status.FAILED
-            payment.save(update_fields=["status", "updated_at"])
-            return WebhookOutcome.PROCESSED
-
-        order = orders_selectors.order_summary(payment.order_id)
-        if not verified.amount_paisa == payment.amount_paisa == order.total_paisa:
-            # PAY-6: never mark paid on a mismatch. The payment is closed as failed so it is
-            # visible and retries stop; the staff review flag comes in Phase 6.
-            payment.status = Payment.Status.FAILED
-            payment.save(update_fields=["status", "updated_at"])
-            logger.error("Amount mismatch on %s txn %s", provider, payment.provider_txn_id)
-            return WebhookOutcome.NEEDS_REVIEW
-
-        payment.status = Payment.Status.SUCCEEDED
-        payment.save(update_fields=["status", "updated_at"])
-        try:
-            # mark_paid runs in its own savepoint, so a failure here leaves the event and
-            # payment rows above intact.
-            orders_services.mark_paid(
-                order_id=payment.order_id,
-                actor=f"system:webhook:{provider}",
-                reason=f"payment {payment.provider_txn_id} verified",
-            )
-        except orders_services.InvalidTransition:
-            # Money arrived for an order that is no longer awaiting payment (e.g. expired).
-            # Keep the record; the refund-or-revive rule is decided in Phase 6.
-            logger.error(
-                "Verified %s payment %s for order %s, which is no longer pending payment",
-                provider,
-                payment.provider_txn_id,
-                order.number,
-            )
-            return WebhookOutcome.NEEDS_REVIEW
+            return WebhookOutcome.DUPLICATE  # already settled; "failed" never undoes anything
+        _set_status(payment, Payment.Status.FAILED)
         return WebhookOutcome.PROCESSED
+
+    if payment.status not in _OPEN:
+        return WebhookOutcome.DUPLICATE  # a different event for money we already handled
+
+    order = orders_selectors.order_summary(payment.order_id)
+    if not (
+        verified.currency == "BDT"
+        and verified.amount_paisa == payment.amount_paisa == order.total_paisa
+    ):
+        # PAY-6: never paid on a mismatch. The provider may have taken the money, so this is
+        # neither "failed" nor refunded automatically: staff decide.
+        _set_status(payment, Payment.Status.NEEDS_REVIEW)
+        orders_services.flag_for_review(
+            order_id=order.id,
+            reason=(
+                f"payment {payment.provider_txn_id}: amount mismatch "
+                f"(paid {verified.amount_paisa} {verified.currency}, "
+                f"expected {order.total_paisa} paisa)"
+            ),
+        )
+        return WebhookOutcome.NEEDS_REVIEW
+
+    _set_status(payment, Payment.Status.SUCCEEDED)
+    try:
+        # mark_paid runs in its own savepoint, so a failure leaves the rows above intact.
+        applied = orders_services.mark_paid(
+            order_id=order.id,
+            actor=f"system:webhook:{provider}",
+            reason=f"payment {payment.provider_txn_id} verified",
+        )
+    except orders_services.InvalidTransition:
+        applied = False
+    if not applied:
+        # Money for an order that's no longer awaiting payment: expired, cancelled, or already
+        # paid by another attempt. Its stock may be gone, so refund rather than revive.
+        orders_services.flag_for_review(
+            order_id=order.id,
+            reason=(
+                f"payment {payment.provider_txn_id} arrived for a {order.status} order, refunded"
+            ),
+        )
+        request_refund(payment_id=payment.pk, reason="order was no longer awaiting payment")
+        return WebhookOutcome.NEEDS_REVIEW
+    return WebhookOutcome.PROCESSED
+
+
+def _set_status(payment: Payment, status: str) -> None:
+    payment.status = status
+    payment.save(update_fields=["status", "updated_at"])
+
+
+# ---------------------------------------------------------------------------- refunds (PAY-8)
+def request_refund(*, payment_id: int, reason: str) -> None:
+    """Refund a succeeded payment in full, in a Celery task after this transaction commits."""
+    from apps.payments.tasks import refund_payment  # avoid a tasks ↔ services cycle
+
+    transaction.on_commit(lambda: refund_payment.delay(payment_id, reason))
+
+
+def refund(*, payment_id: int, reason: str) -> bool:
+    """Ask the provider to refund one payment and record it. False if there's nothing to refund.
+
+    The payment row stays locked during the provider call, so two runs can't both refund it.
+    Raises ProviderError / NotSupported with nothing changed; the task retries.
+    """
+    with transaction.atomic():
+        payment = Payment.objects.select_for_update().get(pk=payment_id)
+        if payment.status != Payment.Status.SUCCEEDED:
+            return False
+        result = get_provider(payment.provider).refund(
+            txn_id=payment.provider_txn_id, amount_paisa=payment.amount_paisa, reason=reason
+        )
+        PaymentEvent.objects.create(
+            payment=payment,
+            provider=payment.provider,
+            provider_event_id=f"refund:{result.ref or payment.provider_txn_id}"[:MAX_ID_LENGTH],
+            signature_valid=True,
+            payload={"refund": _redact(result.raw), "reason": reason},
+        )
+        _set_status(payment, Payment.Status.REFUNDED)
+    logger.info("Refunded %s payment %s", payment.provider, payment.provider_txn_id)
+    return True
+
+
+def refund_failed(*, payment_id: int, reason: str) -> None:
+    """The refund task gave up: a human has to refund this one."""
+    payment = Payment.objects.get(pk=payment_id)
+    orders_services.flag_for_review(
+        order_id=payment.order_id,
+        reason=f"refund of payment {payment.provider_txn_id} failed: {reason}"[:255],
+    )
+
+
+@transaction.atomic
+def cancel_and_refund(*, order_id: int, actor: str, reason: str) -> int:
+    """Staff cancel a paid order (stock back on sale) and refund it (PAY-8).
+
+    Returns how many payments are being refunded. Raises orders_services.InvalidTransition
+    unless the order is paid.
+    """
+    orders_services.cancel_paid_order(order_id=order_id, actor=actor, reason=reason)
+    payment_ids = list(
+        Payment.objects.filter(order_id=order_id, status=Payment.Status.SUCCEEDED)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    for payment_id in payment_ids:
+        request_refund(payment_id=payment_id, reason=f"order cancelled: {reason}")
+    return len(payment_ids)
+
+
+# ---------------------------------------------------------------------------- PAY-7
+def reconcile_payment(*, payment_id: int) -> bool:
+    """Ask the provider about one pending payment and fix its status. True if it changed."""
+    payment = Payment.objects.get(pk=payment_id)
+    if payment.status != Payment.Status.PENDING:
+        return False
+    verified = get_provider(payment.provider).query(payment.provider_txn_id)  # outside the txn
+    if verified is not None:
+        outcome = _apply(
+            payment.provider,
+            verified,
+            {"source": "reconciliation", "verification": _redact(verified.raw)},
+        )
+        return outcome in {WebhookOutcome.PROCESSED, WebhookOutcome.NEEDS_REVIEW}
+    if orders_selectors.order_summary(payment.order_id).awaiting_payment:
+        return False  # still open; the customer may pay, or the expiry job ends the order
+    return _close(payment_id)
+
+
+@transaction.atomic
+def _close(payment_id: int) -> bool:
+    """Its order ended without money: close the pending payment as cancelled."""
+    payment = Payment.objects.select_for_update().get(pk=payment_id)
+    if payment.status != Payment.Status.PENDING:
+        return False
+    _set_status(payment, Payment.Status.CANCELLED)
+    return True
+
+
+def reconcile_payments(*, now: datetime | None = None) -> int:
+    """The scheduled job (PAY-7). Returns how many payments changed.
+
+    Online payments pending for more than 5 minutes are checked with their provider; pending
+    COD payments of cancelled orders are closed. One payment at a time, so a provider error on
+    one doesn't stop the others.
+    """
+    now = now or timezone.now()
+    pending = Payment.objects.filter(status=Payment.Status.PENDING)
+    online_ids = list(
+        pending.filter(provider__in=ONLINE, created_at__lte=now - RECONCILE_AFTER)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    changed = 0
+    for payment_id in online_ids:
+        try:
+            changed += reconcile_payment(payment_id=payment_id)
+        except Exception:
+            logger.exception("Could not reconcile payment %s", payment_id)
+    cod = dict(pending.filter(provider=CodProvider.name).values_list("pk", "order_id"))
+    ended = orders_selectors.ended_order_ids(set(cod.values()))
+    for payment_id, order_id in cod.items():
+        if order_id in ended:
+            changed += _close(payment_id)
+    return changed
