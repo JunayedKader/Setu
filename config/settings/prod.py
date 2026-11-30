@@ -13,3 +13,7 @@ ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS")  # required: no default
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
+
+# Required: behind the gateway, REMOTE_ADDR is the gateway for every request, so the default of 0
+# would put all visitors in one login rate-limit bucket (ACC-6). Usually 1 on Kubernetes.
+TRUSTED_PROXY_COUNT = env.int("TRUSTED_PROXY_COUNT")

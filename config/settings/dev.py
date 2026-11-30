@@ -13,6 +13,9 @@ FAKE_PAYMENT_WEBHOOK_SECRET = env.str(
 )
 ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=["localhost", "127.0.0.1", "web"])
 
+# In Compose every request comes through nginx, which appends the client IP to X-Forwarded-For.
+TRUSTED_PROXY_COUNT = env.int("TRUSTED_PROXY_COUNT", default=1)
+
 # All mail goes to Mailpit (NTF-3); its UI is on http://localhost:8025.
 EMAIL_HOST = env.str("EMAIL_HOST", default="mailpit")
 EMAIL_PORT = env.int("EMAIL_PORT", default=1025)

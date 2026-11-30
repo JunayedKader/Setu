@@ -9,6 +9,8 @@ from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 
+from apps.accounts.validators import bd_phone
+
 
 class UserManager(BaseUserManager["User"]):
     """Creates users keyed by email. Emails are stored lower-cased so lookups are simple."""
@@ -81,7 +83,7 @@ class Address(models.Model):
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="addresses")
     name = models.CharField(max_length=100)
-    phone = models.CharField(max_length=11)  # BD format 01XXXXXXXXX; validated in Phase 2
+    phone = models.CharField(max_length=11, validators=[bd_phone])
     address_line = models.CharField(max_length=255)
     area = models.CharField(max_length=100)
     district = models.CharField(max_length=100)

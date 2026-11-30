@@ -1,0 +1,12 @@
+{% autoescape off %}Welcome to Setu!
+
+Please confirm your email address by opening this link:
+
+{{ url }}
+
+The link is valid for 3 days. You need a verified email to place orders.
+
+If you didn't create a Setu account, you can ignore this email.
+
+— Setu
+{% endautoescape %}

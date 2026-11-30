@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{% if creating %}Add address{% else %}Edit address{% endif %} · Setu{% endblock %}
+{% block content %}
+  <h1>{% if creating %}Add an address{% else %}Edit address{% endif %}</h1>
+  <form method="post" novalidate>
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Save</button>
+  </form>
+  <p><a href="{% url 'accounts:address_list' %}">Back to address book</a></p>
+{% endblock %}

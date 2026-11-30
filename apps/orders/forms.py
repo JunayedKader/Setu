@@ -1,7 +1,6 @@
 from django import forms
-from django.core.validators import RegexValidator
 
-bd_phone = RegexValidator(r"^01\d{9}$", "Enter a Bangladeshi mobile number: 01XXXXXXXXX.")
+from apps.accounts.selectors import bd_phone
 
 
 class CheckoutForm(forms.Form):

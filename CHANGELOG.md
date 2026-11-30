@@ -5,6 +5,39 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 2 — Accounts
+
+#### Added
+- Registration with email + password (ACC-1): case-insensitive unique email, Django's password validators; the new
+  customer is logged in and emailed a verification link.
+- Email verification (ACC-2): signed links valid for 3 days, resend button, "verify your email" banner. Unverified
+  customers can't place orders — enforced in `orders.services.place_order` (`EmailNotVerified`) and at checkout.
+- Log in / log out (ACC-3): "remember me" keeps the session 2 weeks, otherwise it ends with the browser; safe
+  `next` redirects; logout is POST only.
+- Password reset (ACC-4): emailed link, 1-hour expiry, single use; same response whether or not the email exists.
+- Address book (ACC-5): add, edit, delete, set default; first address is the default; deleting the default
+  promotes the newest; BD phone format `01XXXXXXXXX` (migration `accounts.0002`).
+- Login rate limits (ACC-6): 5 failed attempts per 15 minutes per account, 5 attempts per minute per IP (HTTP 429).
+- `notifications.services.send_email` + `send_email` Celery task: sent after commit, retried with backoff, never
+  fails the request (NTF-1, NTF-2); plain-text templates for verification and password reset.
+- Checkout pre-fills email and default address for logged-in customers.
+- New env vars `TRUSTED_PROXY_COUNT` (client IP behind proxies; required in prod) and `EMAIL_TIMEOUT` (10 s).
+  89 new tests (192 total).
+
+#### Changed
+- `bd_phone` validator moved from `orders/forms.py` to `apps/accounts/validators.py`; other apps import it from
+  `accounts.selectors`.
+- Test settings use a local-memory cache, cleared before every test.
+
+#### Fixed (from the Phase 2 code review)
+- Parallel login attempts could get more than 5 password guesses past the per-account limit; attempts are now
+  counted atomically before the password check.
+- Signing up left a 2-week persistent session; it now ends with the browser, like login without "remember me".
+- Prod without `TRUSTED_PROXY_COUNT` would have shared one login limit among all visitors; it's now required.
+- SMTP had no timeout, so a silent mail server could block a worker and skip the retries.
+- Editing an address and making it the default now happen in one transaction.
+- A password reset now lifts an active login lockout.
+
 ### Phase 1 — Data model + walking skeleton
 
 #### Added

@@ -12,6 +12,7 @@ from typing import Literal
 from django.db import connection, transaction
 from django.utils import timezone
 
+from apps.accounts import selectors as accounts_selectors
 from apps.catalog import selectors as catalog_selectors
 from apps.inventory import services as inventory_services
 from apps.orders.models import Order, OrderItem, OrderStatusEvent
@@ -34,6 +35,10 @@ class LinesUnavailable(Exception):
     def __init__(self, variant_ids: Sequence[int]) -> None:
         self.variant_ids = sorted(set(variant_ids))
         super().__init__(f"Unavailable variants: {self.variant_ids}")
+
+
+class EmailNotVerified(Exception):
+    """ACC-2: a logged-in customer must verify their email before placing an order."""
 
 
 class InvalidTransition(Exception):
@@ -86,7 +91,10 @@ def place_order(
 
     Name, SKU and unit price are copied into each OrderItem so later catalog changes never alter
     the order. If any line can't be reserved, the whole transaction rolls back (ORD-3).
+    Guests (user_id=None) may order; account holders must have verified their email (ACC-2).
     """
+    if user_id is not None and not accounts_selectors.can_place_order(user_id):
+        raise EmailNotVerified
     quantities = Counter[int]()
     for variant_id, qty in lines:
         if qty < 1:

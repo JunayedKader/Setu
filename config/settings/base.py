@@ -92,6 +92,20 @@ CACHES = {
 # Custom user with email login. Set before the first migration: Django can't switch it later.
 AUTH_USER_MODEL = "accounts.User"
 
+LOGIN_URL = "accounts:login"
+LOGIN_REDIRECT_URL = "accounts:account"
+LOGOUT_REDIRECT_URL = "catalog:product_list"
+
+# ACC-3: "remember me" keeps the session this long; without it the cookie ends with the browser.
+SESSION_COOKIE_AGE = 14 * 24 * 60 * 60  # 2 weeks (Django's default, stated explicitly)
+
+# ACC-4: password reset links expire after 1 hour.
+PASSWORD_RESET_TIMEOUT = 60 * 60
+
+# ACC-6: how many reverse proxies in front of Django append to X-Forwarded-For. The login rate
+# limit uses it to find the real client IP. 0 = trust only REMOTE_ADDR (no proxy).
+TRUSTED_PROXY_COUNT = env.int("TRUSTED_PROXY_COUNT", default=0)
+
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
@@ -127,6 +141,9 @@ FAKE_PAYMENT_WEBHOOK_SECRET = env.str("FAKE_PAYMENT_WEBHOOK_SECRET", default="")
 EMAIL_BACKEND = env.str("EMAIL_BACKEND", default="django.core.mail.backends.smtp.EmailBackend")
 EMAIL_HOST = env.str("EMAIL_HOST", default="localhost")
 EMAIL_PORT = env.int("EMAIL_PORT", default=25)
+# Seconds before a silent SMTP server raises (OSError), so the Celery task retries (NTF-2)
+# instead of blocking a worker forever.
+EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=10)
 DEFAULT_FROM_EMAIL = env.str("DEFAULT_FROM_EMAIL", default="Setu <no-reply@setu.local>")
 
 # --------------------------------------------------------------------------- celery
