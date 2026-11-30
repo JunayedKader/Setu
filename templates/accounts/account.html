@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Your account · Setu{% endblock %}
+{% block content %}
+  <h1>Your account</h1>
+  <p>Email: {{ account.email }}
+    {% if account.email_verified %}(verified){% else %}(<strong>not verified</strong>){% endif %}
+  </p>
+  {% if not account.email_verified %}
+    <p>Verify your email to place orders. Didn't get the link?</p>
+    <form method="post" action="{% url 'accounts:resend_verification' %}">
+      {% csrf_token %}
+      <button type="submit">Send a new verification link</button>
+    </form>
+  {% endif %}
+  <ul>
+    <li><a href="{% url 'accounts:address_list' %}">Address book</a></li>
+  </ul>
+{% endblock %}

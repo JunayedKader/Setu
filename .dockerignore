@@ -1,0 +1,40 @@
+# Keep the build context small and secrets out of images.
+# Anything listed here is never sent to the Docker daemon.
+
+# Secrets — the most important lines in this file
+.env
+.env.*
+!.env.example
+
+# Version control and CI
+.git/
+.github/
+
+# Local virtualenv and caches (the image builds its own venv in /opt/venv)
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Generated files
+staticfiles/
+media/
+celerybeat-schedule*
+
+# Infra and docs the app image doesn't need
+deploy/
+docs/
+docker-compose*.yml
+Makefile
+
+# Markdown docs aren't needed at runtime
+*.md
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

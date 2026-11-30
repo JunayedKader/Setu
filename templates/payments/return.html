@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Order {{ order.number }} · Setu{% endblock %}
+{% block content %}
+  <h1>Order {{ order.number }}</h1>
+  {% if order.status == "paid" %}
+    <p>Payment confirmed. Thank you!</p>
+  {% elif payment.status == "failed" %}
+    <p>The payment failed.</p>
+  {% else %}
+    {# PAY-3: this page never marks anything paid; the provider's webhook does. #}
+    <p>Confirming your payment… refresh in a moment.</p>
+  {% endif %}
+  <p>Status: {{ order.status_label }}</p>
+{% endblock %}

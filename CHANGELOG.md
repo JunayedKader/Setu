@@ -1,0 +1,89 @@
+# Changelog
+
+All notable changes to Setu are recorded here.
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section per PLAN.md phase.
+
+## [Unreleased]
+
+### Phase 2 — Accounts
+
+#### Added
+- Registration with email + password (ACC-1): case-insensitive unique email, Django's password validators; the new
+  customer is logged in and emailed a verification link.
+- Email verification (ACC-2): signed links valid for 3 days, resend button, "verify your email" banner. Unverified
+  customers can't place orders — enforced in `orders.services.place_order` (`EmailNotVerified`) and at checkout.
+- Log in / log out (ACC-3): "remember me" keeps the session 2 weeks, otherwise it ends with the browser; safe
+  `next` redirects; logout is POST only.
+- Password reset (ACC-4): emailed link, 1-hour expiry, single use; same response whether or not the email exists.
+- Address book (ACC-5): add, edit, delete, set default; first address is the default; deleting the default
+  promotes the newest; BD phone format `01XXXXXXXXX` (migration `accounts.0002`).
+- Login rate limits (ACC-6): 5 failed attempts per 15 minutes per account, 5 attempts per minute per IP (HTTP 429).
+- `notifications.services.send_email` + `send_email` Celery task: sent after commit, retried with backoff, never
+  fails the request (NTF-1, NTF-2); plain-text templates for verification and password reset.
+- Checkout pre-fills email and default address for logged-in customers.
+- New env vars `TRUSTED_PROXY_COUNT` (client IP behind proxies; required in prod) and `EMAIL_TIMEOUT` (10 s).
+  89 new tests (192 total).
+
+#### Changed
+- `bd_phone` validator moved from `orders/forms.py` to `apps/accounts/validators.py`; other apps import it from
+  `accounts.selectors`.
+- Test settings use a local-memory cache, cleared before every test.
+
+#### Fixed (from the Phase 2 code review)
+- Parallel login attempts could get more than 5 password guesses past the per-account limit; attempts are now
+  counted atomically before the password check.
+- Signing up left a 2-week persistent session; it now ends with the browser, like login without "remember me".
+- Prod without `TRUSTED_PROXY_COUNT` would have shared one login limit among all visitors; it's now required.
+- SMTP had no timeout, so a silent mail server could block a worker and skip the retries.
+- Editing an address and making it the default now happen in one transaction.
+- A password reset now lifts an active login lockout.
+
+### Phase 1 — Data model + walking skeleton
+
+#### Added
+- Custom `accounts.User` (email login, case-insensitive unique email, `role`, `email_verified`) as the first
+  migration, and `Address` (one default per user).
+- All ERD models with database constraints: `Category`, `Product`, `ProductImage`, `Variant` (unique SKU,
+  stock ≥ 0), `Cart`, `CartItem`, `Order` (total = subtotal + shipping), `OrderItem` (name/SKU/price snapshot),
+  `OrderStatusEvent`, `StockReservation`, `StockAdjustment`, `Payment` (unique `provider_txn_id`),
+  `PaymentEvent` (unique verified event ID). All order-related foreign keys are `PROTECT`.
+- Order numbers `SETU-YYYY-NNNNNN` from a Postgres sequence.
+- `inventory.services`: `reserve` (atomic conditional `UPDATE`, all-or-nothing), `commit`, `adjust_stock` (logged).
+- `orders.services.place_order` / `mark_paid`; minimal flat-rate shipping (৳60 Dhaka, ৳120 outside, free from ৳3,000).
+- `fake` payment provider behind a `PaymentProvider` interface: HMAC-signed webhooks, delivered server-side by a
+  Celery task; `POST /payments/webhook/<provider>/`; idempotent, rejects bad signatures and amount mismatches,
+  secrets redacted in the audit log.
+- Bare pages: product list/detail, session cart, guest checkout, fake payment page, "confirming your payment" page.
+- `taka` template filter (`৳1,250`).
+- `make seed` (`manage.py seed`, idempotent) and `make erd` → `docs/erd.png`.
+- Factories for every model; 96 new tests, including the full fake purchase flow.
+- Dependencies: `pillow`; `django-extensions` (dev only). New env var `FAKE_PAYMENT_WEBHOOK_SECRET`.
+
+#### Fixed (from the Phase 1 code review)
+- A verified payment for an order that is no longer `pending_payment` no longer crashes and erases its audit row.
+  It returns `needs_review` (HTTP 200) and keeps the payment and event rows.
+- An amount mismatch closes the payment as `failed` and returns `needs_review`, so provider retries stop.
+- Checkout creates the order and payment atomically and clears the cart only after both succeed.
+- The fake provider rejects event/transaction IDs over 100 characters instead of failing on insert.
+- The `taka` filter accepts string values and never raises.
+- `adjust_stock` with a negative delta on a missing variant raises `DoesNotExist` instead of `InsufficientStock`.
+
+### Phase 0 — Foundation
+
+#### Added
+- Django 5.2 project in `config/` with settings split into `base`, `dev`, `test` and `prod`, all read from
+  environment variables through django-environ. Dependencies managed with uv (`pyproject.toml`, `uv.lock`).
+- Seven empty apps under `apps/`: accounts, catalog, cart, inventory, orders, payments, notifications.
+- `/healthz` (liveness, no dependency checks) and `/readyz` (readiness: Postgres and Redis), with tests.
+- Celery app with worker and beat.
+- Dev `Dockerfile` (non-root, UID 1000) and `docker-compose.yml` with web, worker, beat, postgres, redis,
+  mailpit and nginx (unprivileged), all on pinned image versions. Object storage (minio) is defined but
+  commented out: MinIO community images can no longer be pulled (see PLAN.md open issues).
+- `Makefile` targets: up, down, logs, test, lint, fmt, migrate, seed, shell.
+- ruff, mypy (django-stubs, djangorestframework-stubs, celery-types) and pytest configured in `pyproject.toml`.
+- GitHub Actions CI: lint → test (real Postgres and Redis) → image build, plus a gitleaks scan.
+  Actions pinned by commit SHA.
+- `.env.example`, `.gitignore`, `.dockerignore`, `.gitattributes` (LF line endings).
+
+#### Fixed
+- `LICENSE` line endings converted back to LF (CRLF had been introduced when the repo was copied from Windows).

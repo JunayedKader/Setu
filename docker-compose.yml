@@ -1,0 +1,202 @@
+# =============================================================================
+# Setu — local development stack
+#
+#   make up    → docker compose up -d --build --wait
+#   http://localhost          the shop (via nginx)
+#   http://localhost:8025     Mailpit — every email the app sends
+#   (object storage: disabled for now, see the commented-out block below)
+#
+# Every image is pinned to an exact version — never `latest` — so the stack
+# that works today still works in six months.
+# Dev-only by design: Kubernetes (Phase 13) uses a Helm chart, not this file.
+# =============================================================================
+
+# Compose v2+ ignores the top-level `version:` key, so it's omitted.
+name: setu
+
+# -----------------------------------------------------------------------------
+# Shared settings for web, worker and beat. They run the SAME image with a
+# different command — exactly how they'll run in Kubernetes. A YAML anchor
+# (&app) avoids repeating the block three times.
+# -----------------------------------------------------------------------------
+x-app: &app
+  build:
+    context: .
+    args:
+      UID: ${UID:-1000}   # match your WSL user so bind-mounted files stay yours
+      GID: ${GID:-1000}
+  # Local tag only, never pushed. `dev` instead of the implicit `latest`.
+  image: setu:dev
+  env_file: .env          # created from .env.example by `make up`
+  volumes:
+    # Bind-mount the source so code edits apply without a rebuild.
+    # The virtualenv lives in /opt/venv inside the image, so it's not hidden.
+    - .:/app
+  depends_on:
+    # Wait until the dependencies pass their healthchecks, not just "started".
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  # ---------------------------------------------------------------------------
+  # Django served by Gunicorn. --reload restarts workers when a .py file changes.
+  # Not published to the host: traffic comes in through nginx, as in production.
+  # ---------------------------------------------------------------------------
+  web:
+    <<: *app
+    command: >
+      gunicorn config.wsgi:application
+      --bind 0.0.0.0:8000
+      --workers 2
+      --reload
+      --access-logfile -
+    # The image's HEALTHCHECK (GET /healthz) applies; `--wait` waits for it.
+
+  # ---------------------------------------------------------------------------
+  # Celery worker: runs background tasks (emails, thumbnails, payment calls).
+  # ---------------------------------------------------------------------------
+  worker:
+    <<: *app
+    command: celery -A config worker --loglevel=info
+    healthcheck:
+      # Override the image's HTTP check: a worker serves no HTTP. `inspect ping`
+      # asks the worker through the broker whether it is alive.
+      test: ["CMD-SHELL", "celery -A config inspect ping --destination celery@$$HOSTNAME --timeout 5"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+
+  # ---------------------------------------------------------------------------
+  # Celery beat: the scheduler (e.g. expire reservations every minute, Phase 5).
+  # Exactly ONE beat may run, or scheduled jobs fire twice. The schedule state
+  # file goes to /tmp so it doesn't land in the bind-mounted repo.
+  # Alternative not taken: django-celery-beat (schedules in the DB) — not
+  # needed while schedules live in code.
+  # ---------------------------------------------------------------------------
+  beat:
+    <<: *app
+    command: celery -A config beat --loglevel=info --schedule /tmp/celerybeat-schedule
+    healthcheck:
+      # The image's check calls /healthz, which beat doesn't serve. Beat has no
+      # ping API either; it's PID 1, so if it dies the container exits and
+      # `restart:` brings it back. That's the liveness signal.
+      disable: true
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL 16. The official image starts as root only to fix the data-dir
+  # permissions, then drops to the `postgres` user for the server itself.
+  # Port bound to 127.0.0.1 only: reachable from your machine (psql, IDE) but
+  # never from the network.
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:16.16-trixie
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-setu}
+      POSTGRES_USER: ${POSTGRES_USER:-setu}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data   # named volume: survives `make down`
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Redis 7: Celery broker + Django cache. Like Postgres, it drops to the
+  # `redis` user after start. 7.4 because CLAUDE.md's stack says Redis 7.
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7.4.12-bookworm
+    volumes:
+      - redis-data:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Object storage (S3-compatible) for product images, used from Phase 3;
+  # Azure Blob in the cloud.
+  #
+  # DISABLED pending an owner decision (PLAN.md "Open issues"): MinIO's
+  # community images can no longer be pulled — minio/minio on Docker Hub no
+  # longer exists, and quay.io/minio/minio requires authentication (checked
+  # 2026-11-30). The intended service is kept below so the shape is clear.
+  # ---------------------------------------------------------------------------
+  # minio:
+  #   image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+  #   command: server /data --console-address ":9001"
+  #   environment:
+  #     MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+  #     MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+  #   volumes:
+  #     - minio-data:/data
+  #   ports:
+  #     - "127.0.0.1:9000:9000"   # S3 API
+  #     - "127.0.0.1:9001:9001"   # web console
+  #   healthcheck:
+  #     test: ["CMD", "mc", "ready", "local"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
+  #   restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Mailpit: catches all outgoing email (SMTP on 1025) and shows it in a web UI.
+  # Maintained successor to MailHog. Stateless, so it runs as a non-root UID.
+  # ---------------------------------------------------------------------------
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    user: "1000:1000"
+    ports:
+      - "127.0.0.1:8025:8025"   # web UI; SMTP 1025 stays internal
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # nginx: reverse proxy only (static files come from WhiteNoise inside Django,
+  # so the same image works on Kubernetes with no nginx sidecar).
+  # nginx-unprivileged runs as a non-root user and therefore listens on 8080;
+  # the host's port 80 maps to it. Alternative not taken: the stock `nginx`
+  # image, whose master process runs as root.
+  # ---------------------------------------------------------------------------
+  nginx:
+    # Latest stable (1.30.x) tag of the unprivileged variant; it trails the
+    # stock nginx image by a couple of patch releases.
+    image: nginxinc/nginx-unprivileged:1.30.6-alpine
+    volumes:
+      - ./deploy/docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "80:8080"
+    depends_on:
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/nginx-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+# Named volumes: data lives here, not in the repo. `make down` keeps them;
+# `docker compose down -v` deletes them (fresh database).
+volumes:
+  postgres-data:
+  redis-data:
+  # minio-data:   # re-enable with the object-storage service

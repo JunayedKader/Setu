@@ -1,0 +1,27 @@
+# Environment — real values never get committed (.env.example is the template)
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Django
+staticfiles/
+media/
+celerybeat-schedule*
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

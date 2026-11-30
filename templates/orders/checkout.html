@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% load money %}
+{% block title %}Checkout · Setu{% endblock %}
+{% block content %}
+  <h1>Checkout</h1>
+  <ul>
+    {% for line in lines %}
+      <li>{{ line.quantity }} × {{ line.product_name }} — {{ line.line_total_paisa|taka }}</li>
+    {% endfor %}
+  </ul>
+  <p>Subtotal: {{ subtotal_paisa|taka }} (shipping added on the next step)</p>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Place order and pay</button>
+  </form>
+{% endblock %}

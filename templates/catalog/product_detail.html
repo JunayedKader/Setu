@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% load money %}
+{% block title %}{{ product.name }} · Setu{% endblock %}
+{% block content %}
+  <h1>{{ product.name }}</h1>
+  <p>{{ product.description }}</p>
+  <ul>
+    {% for variant in product.variants.all %}
+      <li>
+        {{ variant.sku }} — {{ variant.price_paisa|taka }}
+        {% if variant.stock > 0 %}
+          <form method="post" action="{% url 'cart:add' %}">
+            {% csrf_token %}
+            <input type="hidden" name="variant_id" value="{{ variant.pk }}">
+            <label for="qty-{{ variant.pk }}">Quantity</label>
+            <input id="qty-{{ variant.pk }}" type="number" name="quantity" value="1" min="1" max="10">
+            <button type="submit">Add to cart</button>
+          </form>
+        {% else %}
+          — Out of stock
+        {% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+{% endblock %}

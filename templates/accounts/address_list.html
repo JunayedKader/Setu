@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Address book · Setu{% endblock %}
+{% block content %}
+  <h1>Address book</h1>
+  <p><a href="{% url 'accounts:address_create' %}">Add an address</a></p>
+  {% if addresses %}
+    <ul>
+      {% for address in addresses %}
+        <li>
+          <p>
+            {{ address.name }} · {{ address.phone }}<br>
+            {{ address.address_line }}, {{ address.area }}, {{ address.district }}
+            {% if address.is_default %}<strong>(default)</strong>{% endif %}
+          </p>
+          <a href="{% url 'accounts:address_edit' address.pk %}">Edit</a>
+          {% if not address.is_default %}
+            <form method="post" action="{% url 'accounts:address_set_default' address.pk %}">
+              {% csrf_token %}<button type="submit">Make default</button>
+            </form>
+          {% endif %}
+          <form method="post" action="{% url 'accounts:address_delete' address.pk %}">
+            {% csrf_token %}<button type="submit">Delete</button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>You haven't saved any addresses yet.</p>
+  {% endif %}
+{% endblock %}
