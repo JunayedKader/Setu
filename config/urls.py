@@ -1,11 +1,12 @@
 from django.contrib import admin
 from django.urls import include, path
 
-from config import health
+from config import health, styleguide
 
 urlpatterns = [
     path("healthz", health.healthz, name="healthz"),
     path("readyz", health.readyz, name="readyz"),
+    path("styleguide", styleguide.styleguide, name="styleguide"),
     path("admin/", admin.site.urls),
     path("accounts/", include("apps.accounts.urls")),
     path("cart/", include("apps.cart.urls")),

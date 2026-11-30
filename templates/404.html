@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Page not found · Setu{% endblock %}
+{% block content %}
+  <div class="error-page">
+    <p class="error-page__code">Error 404</p>
+    <h1>We couldn't find that page</h1>
+    <p class="text-muted">The link may be old, or the product is no longer sold.</p>
+    <p class="cluster cluster--center">
+      <a class="btn btn--primary" href="{% url 'catalog:product_list' %}">Browse products</a>
+      <a href="{% url 'cart:detail' %}">Go to your cart</a>
+    </p>
+  </div>
+{% endblock %}

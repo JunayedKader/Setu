@@ -37,6 +37,7 @@ class VariantSnapshot:
     price_paisa: int
     stock: int
     is_available: bool  # product is active
+    variant_label: str = ""  # "Size: M · Colour: Black"; "" for a product with one plain variant
 
 
 @dataclass(frozen=True)
@@ -148,6 +149,7 @@ def variant_snapshots(variant_ids: Iterable[int]) -> dict[int, VariantSnapshot]:
             price_paisa=v.price_paisa,
             stock=v.stock,
             is_available=v.product.is_active,
+            variant_label=v.attributes_label,
         )
         for v in variants
     }

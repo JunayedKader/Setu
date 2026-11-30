@@ -1,32 +1,34 @@
 {% extends "base.html" %}
 {% block title %}Order {{ order.number }} · Setu{% endblock %}
 {% block content %}
-  <h1>Order {{ order.number }}</h1>
-  {% if order.status == "paid" %}
-    <p>Payment confirmed. Thank you!</p>
-  {% elif payment.status == "failed" %}
-    <p>The payment failed.</p>
-  {% elif payment.status == "cancelled" %}
-    <p>This payment was not completed.</p>
-  {% elif payment.status == "refunded" %}
-    <p>This payment was refunded.</p>
-  {% elif payment.status == "needs_review" %}
-    <p>We received your payment, but it needs a check by our team. We'll contact you.</p>
-  {% elif payment.status == "succeeded" %}
-    <p>We received your payment, but the order is no longer open. It will be refunded.</p>
-  {% else %}
-    {# PAY-3: this page never marks anything paid; the provider's webhook does. #}
-    <p>Confirming your payment… refresh in a moment.</p>
-  {% endif %}
-  <p>Status: {{ order.status_label }}</p>
-  {% if can_retry %}
-    <form method="post" action="{% url 'payments:retry' payment.txn_id %}">
-      {% csrf_token %}
-      {% if payment.status == "pending" %}
-        <p>Closed the payment page without paying? You can start again. If both payments go
-          through, we refund the extra one automatically.</p>
-      {% endif %}
-      <button type="submit">Try again</button>
-    </form>
-  {% endif %}
+  <div class="page-medium stack">
+    <h1>Order {{ order.number }}</h1>
+    {% if order.status == "paid" %}
+      <div class="alert alert--success"><div><span class="alert__title">Payment confirmed. Thank you!</span>We've sent you an email, and we'll send another when your order ships.</div></div>
+    {% elif payment.status == "failed" %}
+      <div class="alert alert--error" role="alert">The payment failed.</div>
+    {% elif payment.status == "cancelled" %}
+      <div class="alert alert--warning">This payment was not completed.</div>
+    {% elif payment.status == "refunded" %}
+      <div class="alert alert--info">This payment was refunded.</div>
+    {% elif payment.status == "needs_review" %}
+      <div class="alert alert--warning">We received your payment, but it needs a check by our team. We'll contact you.</div>
+    {% elif payment.status == "succeeded" %}
+      <div class="alert alert--warning">We received your payment, but the order is no longer open. It will be refunded.</div>
+    {% else %}
+      {# PAY-3: this page never marks anything paid; the provider's webhook does. #}
+      <div class="alert alert--info"><p class="loading"><span class="spinner" aria-hidden="true"></span>Confirming your payment… refresh in a moment.</p></div>
+    {% endif %}
+    <p>Status: {{ order.status_label }}</p>
+    {% if can_retry %}
+      <form class="stack-sm" method="post" action="{% url 'payments:retry' payment.txn_id %}">
+        {% csrf_token %}
+        {% if payment.status == "pending" %}
+          <p class="text-muted">Closed the payment page without paying? You can start again. If both payments go
+            through, we refund the extra one automatically.</p>
+        {% endif %}
+        <p><button class="btn btn--primary" type="submit">Try again</button></p>
+      </form>
+    {% endif %}
+  </div>
 {% endblock %}

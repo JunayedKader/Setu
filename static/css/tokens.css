@@ -1,0 +1,110 @@
+/* Setu design tokens (Phase 8).
+ *
+ * Every colour, size and space in components.css comes from here, so changing the look means editing this file
+ * only. Plain CSS custom properties: no build step (CLAUDE.md: plain CSS, no Tailwind).
+ *
+ * Contrast ratios are WCAG 2.2 against the background they're used on. AA needs 4.5:1 for normal text and 3:1
+ * for large text and UI parts (borders of inputs, focus rings). Each pair below is noted with its ratio.
+ * Light theme only (owner decision, 2026-12-01).
+ */
+:root {
+  /* ---------------------------------------------------------------- colour: brand */
+  /* Deep teal, "the bridge". White text on it: 5.47:1. On white as text/links: 5.47:1. */
+  --color-brand: #0f766e;
+  --color-brand-hover: #115e59;      /* white on it: 7.0:1 */
+  --color-brand-active: #134e4a;     /* white on it: 9.0:1 */
+  --color-brand-subtle: #f0fdfa;     /* tinted backgrounds; brand text on it: 5.2:1 */
+  --color-brand-border: #99f6e4;
+
+  /* Warm amber accent: sale prices, highlights. #b45309 on white: 5.0:1 (text-safe).
+   * The bright amber #f59e0b is decoration only (never text on white: 2.1:1). */
+  --color-accent: #b45309;
+  --color-accent-bright: #f59e0b;
+  --color-accent-subtle: #fffbeb;
+
+  /* ---------------------------------------------------------------- colour: neutrals (slate) */
+  --color-bg: #f8fafc;               /* page background */
+  --color-surface: #ffffff;          /* cards, inputs, header */
+  --color-surface-muted: #f1f5f9;    /* table heads, code, zebra */
+  --color-text: #0f172a;             /* on white: 17.9:1 */
+  --color-text-muted: #475569;       /* on white: 7.6:1; on --color-bg: 7.2:1 */
+  --color-border: #cbd5e1;           /* dividers, card edges (decorative) */
+  --color-border-strong: #64748b;    /* input borders: 4.8:1 on white (≥ 3:1 for UI parts) */
+
+  /* ---------------------------------------------------------------- colour: feedback
+   * Each tone has a subtle background, a border and a text colour; text on its own background ≥ 6:1.
+   * `-solid` is for filled buttons/badges with white text. */
+  --color-success-bg: #f0fdf4;
+  --color-success-border: #86efac;
+  --color-success-text: #166534;     /* on its bg: 6.8:1 */
+  --color-success-solid: #15803d;    /* white on it: 5.0:1 */
+
+  --color-warning-bg: #fffbeb;
+  --color-warning-border: #fcd34d;
+  --color-warning-text: #92400e;     /* on its bg: 6.8:1 */
+
+  --color-danger-bg: #fef2f2;
+  --color-danger-border: #fca5a5;
+  --color-danger-text: #991b1b;      /* on its bg: 7.8:1 */
+  --color-danger-solid: #b91c1c;     /* white on it: 6.5:1 */
+
+  --color-info-bg: #f0f9ff;
+  --color-info-border: #7dd3fc;
+  --color-info-text: #075985;        /* on its bg: 7.0:1 */
+
+  --color-neutral-bg: #f1f5f9;
+  --color-neutral-border: #cbd5e1;
+  --color-neutral-text: #334155;     /* on its bg: 9.4:1 */
+
+  /* Focus ring: 3px, brand colour (5.47:1 on white, 5.2:1 on --color-bg; ≥ 3:1 required). */
+  --focus-ring: 3px solid var(--color-brand);
+  --focus-offset: 2px;
+
+  /* ---------------------------------------------------------------- type
+   * System font stack: no font files to host or download, nothing for the Phase 10 CSP to allow.
+   * Bangla text falls back to the OS font (Noto Sans Bengali / Vrinda / Kohinoor Bangla). */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans",
+    "Noto Sans Bengali", "Vrinda", "Kohinoor Bangla", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Scale 12 · 14 · 16 · 18 · 20 · 24 · 30 (rem, so it follows the user's browser font size). */
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;                 /* body: 16px minimum, also on mobile */
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.875rem;
+
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --measure: 70ch;                   /* comfortable line length for prose */
+
+  /* ---------------------------------------------------------------- space (4px grid) */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  /* ---------------------------------------------------------------- shape, depth, motion, sizes */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 999px;
+  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06);
+  --shadow-md: 0 2px 8px rgb(15 23 42 / 0.08);
+  --duration-fast: 150ms;
+  --control-height: 2.75rem;         /* 44px: buttons and inputs (touch target) */
+  --control-height-sm: 2.25rem;      /* 36px: small buttons, still > the 24px WCAG 2.2 minimum */
+  --container: 72rem;                /* 1152px max page width */
+  --header-height: 4rem;
+}

@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Cart · Setu{% endblock %}
+{% block title %}Your cart · Setu{% endblock %}
 {% block content %}
-  <h1>Cart</h1>
-  {# CRT-5: update/remove swap only this block (cart/_cart.html) via HTMX. #}
-  <div id="cart" aria-live="polite">
+  <h1>Your cart</h1>
+  {# CRT-5: update/remove swap only this block (cart/_cart.html) via HTMX; it fades while a request runs. #}
+  <div id="cart" class="is-loading-region">
     {% include "cart/_cart.html" %}
   </div>
 {% endblock %}

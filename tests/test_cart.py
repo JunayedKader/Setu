@@ -156,7 +156,7 @@ class TestTotalsAndWarnings:
         Variant.objects.filter(pk=variant.pk).update(price_paisa=120_000)
 
         page = shopper.get("/cart/").content.decode()
-        assert "The price of Kettle changed from ৳1,000 to ৳1,200." in page
+        assert "The price of Kettle (Size: M) changed from ৳1,000 to ৳1,200." in page
         assert _cart(shopper).subtotal_paisa == 120_000  # always the current price
         # Shown once: the new price is now the baseline.
         assert _cart(shopper).warnings == []
@@ -166,7 +166,7 @@ class TestTotalsAndWarnings:
         _add(shopper, variant)
         Variant.objects.filter(pk=variant.pk).update(price_paisa=90_000)
         page = _add(shopper, variant)  # the redirect lands on the cart page
-        assert "The price of Kettle changed from ৳1,000 to ৳900." in page
+        assert "The price of Kettle (Size: M) changed from ৳1,000 to ৳900." in page
 
     def test_stock_below_the_quantity_reduces_the_line(self, shopper: Client) -> None:
         variant = f.VariantFactory.create(stock=5, product__name="Vase")
@@ -174,7 +174,7 @@ class TestTotalsAndWarnings:
         Variant.objects.filter(pk=variant.pk).update(stock=2)
 
         page = shopper.get("/cart/").content.decode()
-        assert "Only 2 of Vase are available, so the quantity is now 2." in page
+        assert "Only 2 of Vase (Size: M) are available, so the quantity is now 2." in page
         assert _quantities(shopper) == {variant.pk: 2}  # never more than stock
 
     def test_stock_changes_above_the_quantity_are_not_reported(self, shopper: Client) -> None:
@@ -189,7 +189,7 @@ class TestTotalsAndWarnings:
         Variant.objects.filter(pk=variant.pk).update(stock=0)
 
         page = shopper.get("/cart/").content.decode()
-        assert "Vase is out of stock and was removed from your cart." in page
+        assert "Vase (Size: M) is out of stock and was removed from your cart." in page
         assert _quantities(shopper) == {}
 
     def test_deactivated_product_is_removed_as_no_longer_available(self, shopper: Client) -> None:
@@ -199,7 +199,7 @@ class TestTotalsAndWarnings:
         variant.product.save()
 
         page = shopper.get("/cart/").content.decode()
-        assert "Vase is no longer available and was removed from your cart." in page
+        assert "Vase (Size: M) is no longer available and was removed from your cart." in page
         assert "out of stock" not in page
         assert _quantities(shopper) == {}
 
@@ -214,7 +214,7 @@ class TestTotalsAndWarnings:
         _add(shopper, variant, 3)
         Variant.objects.filter(pk=variant.pk).update(stock=1)
         page = shopper.get("/cart/").content.decode()
-        assert "Only 1 of Salt &amp; &lt;Pepper&gt; are available" in page
+        assert "Only 1 of Salt &amp; &lt;Pepper&gt; (Size: M) are available" in page
 
 
 class TestHtmx:
@@ -254,7 +254,7 @@ class TestHtmx:
         variant = f.VariantFactory.create(stock=5)
         _add(shopper, variant, 1)
         response = shopper.post(f"/cart/{variant.pk}/remove/", headers=HTMX)
-        assert "Your cart is empty." in response.content.decode()
+        assert "Your cart is empty" in response.content.decode()
 
     def test_pages_load_htmx_and_forms_use_it(self, shopper: Client) -> None:
         variant = f.VariantFactory.create(stock=5, product__slug="lamp")
@@ -275,7 +275,10 @@ class TestCheckoutUsesTheCart:
         response = shopper.get("/checkout/", follow=True)
 
         assert response.redirect_chain == [("/cart/", 302)]
-        assert "The price of Kettle changed from ৳1,000 to ৳1,200." in response.content.decode()
+        assert (
+            "The price of Kettle (Size: M) changed from ৳1,000 to ৳1,200."
+            in response.content.decode()
+        )
         # Seen it once; now checkout opens (at its first step, ORD-1).
         response = shopper.get("/checkout/", follow=True)
         assert response.redirect_chain == [("/checkout/address/", 302)]

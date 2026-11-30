@@ -5,6 +5,33 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 8 — Design system + UI polish
+
+#### Added
+- Design tokens in `static/css/tokens.css` (colour, type, spacing, radius, focus ring) and components in
+  `static/css/components.css`: buttons, form fields, radio cards, cards, alerts, badges, tables, breadcrumbs,
+  checkout steps, pagination, product cards, empty state, loading spinner. Plain CSS, no build step.
+- Template partials in `templates/components/` (field, form, badge, status badge, empty state, pagination,
+  radio card, messages) and a form renderer (`config.forms.SetuFormRenderer`) so every `{{ form }}` gets labels,
+  required marks, help text and errors linked with `aria-describedby`.
+- `/styleguide`: every token and component in each state. Open in DEBUG, staff-only otherwise.
+- Product list filters with HTMX: they re-run on change (400 ms after typing in search), swap only the results,
+  update the URL and cancel older requests. Pagination swaps the results too. Responses carry `Vary: HX-Request`.
+- Loading states (`hx-indicator`, buttons disabled while a request runs), empty states (catalogue, filters, cart,
+  orders, address book), and error pages `404.html`, `403.html`, `403_csrf.html` and a standalone `500.html`.
+- `static/js/setu.js`: an error alert when an HTMX request fails (server error or no connection).
+- Tests: WCAG AA contrast of 23 colour pairs read from `tokens.css`, form rendering, style guide access, the
+  HTMX list paths, error pages, and a guard that fails on `.as_p`, inline `style=`/`on*=` or a page that doesn't
+  extend `base.html`. 166 new tests (820 total).
+
+#### Changed
+- Every customer page uses the new layout and components: header with a skip link, product grid and sidebar
+  filters, product page with stock badges, cart with a summary card, checkout with step list and radio cards,
+  order list and detail with status badges and a status timeline, account pages, payment pages.
+- Cart lines and cart warnings name the variant: "Blue Shirt (Size: M) is out of stock…"
+  (`VariantSnapshot.variant_label`, `CartLine.variant_label`, `CartWarning.variant_label`).
+- The product page's quantity input allows at most min(stock, 10).
+
 ### Phase 7 — Order lifecycle + notifications
 
 #### Added

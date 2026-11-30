@@ -4,29 +4,49 @@
 {% block content %}
   <h1>Checkout</h1>
   {% include "orders/_steps.html" with current=4 %}
-  <h2>Review your order</h2>
-  <table>
-    <thead><tr><th scope="col">Item</th><th scope="col">Qty</th><th scope="col">Total</th></tr></thead>
-    <tbody>
-      {% for line in lines %}
-        <tr><td>{{ line.product_name }} ({{ line.sku }})</td><td>{{ line.quantity }}</td><td>{{ line.line_total_paisa|taka }}</td></tr>
-      {% endfor %}
-    </tbody>
-    <tfoot>
-      <tr><th scope="row" colspan="2">Subtotal</th><td>{{ quote.subtotal_paisa|taka }}</td></tr>
-      <tr><th scope="row" colspan="2">Shipping ({{ zone_label }})</th><td>{% if quote.shipping_paisa %}{{ quote.shipping_paisa|taka }}{% else %}Free{% endif %}</td></tr>
-      <tr><th scope="row" colspan="2">Total</th><td>{{ quote.total_paisa|taka }}</td></tr>
-    </tfoot>
-  </table>
-  <h3>Deliver to <a href="{% url 'orders:address' %}">(change)</a></h3>
-  <address>
-    {{ address.name }}<br>{{ address.address_line }}<br>{{ address.area }}, {{ address.district }}<br>{{ address.phone }}
-  </address>
-  <p>Order emails go to {{ contact.email }}.</p>
-  <h3>Payment <a href="{% url 'orders:payment' %}">(change)</a></h3>
-  <p>{{ payment_label }}</p>
-  <form method="post">
-    {% csrf_token %}
-    <button type="submit">{% if is_cod %}Place order{% else %}Place order and pay{% endif %}</button>
-  </form>
+  <div class="layout-summary">
+    <div class="stack">
+      <h2>Check your order</h2>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th scope="col">Item</th><th scope="col" class="num">Qty</th><th scope="col" class="num">Total</th></tr></thead>
+          <tbody>
+            {% for line in lines %}
+              <tr>
+                <td>{{ line.product_name }}<div class="text-sm text-muted">{% if line.variant_label %}{{ line.variant_label }} · {% endif %}SKU {{ line.sku }}</div></td>
+                <td class="num">{{ line.quantity }}</td>
+                <td class="num">{{ line.line_total_paisa|taka }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="grid review-details">
+        <div class="card"><div class="card__body">
+          <div class="cluster cluster--between"><h3 class="card__title">Deliver to</h3><a class="text-sm" href="{% url 'orders:address' %}">Change<span class="visually-hidden"> address</span></a></div>
+          <address>
+            {{ address.name }}<br>{{ address.address_line }}<br>{{ address.area }}, {{ address.district }}<br>{{ address.phone }}
+          </address>
+          <p class="text-sm text-muted">Order emails go to {{ contact.email }}.</p>
+        </div></div>
+        <div class="card"><div class="card__body">
+          <div class="cluster cluster--between"><h3 class="card__title">Payment</h3><a class="text-sm" href="{% url 'orders:payment' %}">Change<span class="visually-hidden"> payment method</span></a></div>
+          <p>{{ payment_label }}</p>
+        </div></div>
+      </div>
+    </div>
+
+    <div class="card"><div class="card__body">
+      <h2 class="card__title">Total</h2>
+      <dl class="summary">
+        <dt>Subtotal</dt><dd>{{ quote.subtotal_paisa|taka }}</dd>
+        <dt>Delivery ({{ zone_label }})</dt><dd>{% if quote.shipping_paisa %}{{ quote.shipping_paisa|taka }}{% else %}Free{% endif %}</dd>
+        <dt class="summary__total">Total</dt><dd class="summary__total">{{ quote.total_paisa|taka }}</dd>
+      </dl>
+      <form method="post">
+        {% csrf_token %}
+        <button class="btn btn--primary btn--block" type="submit">{% if is_cod %}Place order{% else %}Place order and pay{% endif %}</button>
+      </form>
+    </div></div>
+  </div>
 {% endblock %}

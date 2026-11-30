@@ -238,9 +238,9 @@ class TestReorder:
         page = response.content.decode()
         cart = cart_services.CartService.for_request(response.wsgi_request).view()
         assert [(line.variant_id, line.quantity) for line in cart.lines] == [(low.variant_id, 2)]
-        assert f"Only 2 of {low.product_name} are available" in page
-        assert f"{gone.variant.product.name} is no longer available" in page
-        assert f"{empty.variant.product.name} is out of stock" in page
+        assert f"Only 2 of {low.product_name} (Size: M) are available" in page
+        assert f"{gone.variant.product.name} (Size: M) is no longer available" in page
+        assert f"{empty.variant.product.name} (Size: M) is out of stock" in page
 
     def test_adds_to_what_is_already_in_the_cart_up_to_the_limit(
         self, client: Client, customer: User

@@ -83,7 +83,7 @@ def test_checkout_fails_cleanly_when_stock_ran_out(client: Client) -> None:
     assert not Order.objects.exists()
     assert response.redirect_chain == [("/cart/", 302)]
     page = response.content.decode()
-    assert "Only 1 of Lamp are available, so the quantity is now 1." in page
+    assert "Only 1 of Lamp (Size: M) are available, so the quantity is now 1." in page
     assert "LAST-ONES" in page
     lines = response.context["cart"].lines
     assert [(line.variant_id, line.quantity) for line in lines] == [(variant.pk, 1)]

@@ -1,62 +1,61 @@
 {% extends "base.html" %}
-{% load money %}
-{% block title %}{% if current_category %}{{ current_category.name }}{% else %}Products{% endif %} · Setu{% endblock %}
+{% block title %}{% if current_category %}{{ current_category.name }}{% else %}All products{% endif %} · Setu{% endblock %}
 {% block content %}
-  {# Unstyled until the design system (Phase 8); HTMX filters come then too. #}
-  <h1>{% if current_category %}{{ current_category.name }}{% else %}Products{% endif %}</h1>
-
-  <nav aria-label="Categories">
-    <ul>
-      <li><a href="{% url 'catalog:product_list' %}">All products</a></li>
-      {% for top in categories %}
-        <li>
-          <a href="?category={{ top.slug }}">{{ top.name }}</a>
-          {% if top.children.all %}
-            <ul>
-              {% for child in top.children.all %}
-                <li><a href="?category={{ child.slug }}">{{ child.name }}</a></li>
-              {% endfor %}
-            </ul>
-          {% endif %}
-        </li>
-      {% endfor %}
-    </ul>
-  </nav>
-
-  <form method="get" role="search" aria-label="Search and filter products">
-    {% if filters.category_slug %}<input type="hidden" name="category" value="{{ filters.category_slug }}">{% endif %}
-    {{ form.q.label_tag }} {{ form.q }} {{ form.q.errors }}
-    {{ form.min_price.label_tag }} {{ form.min_price }} {{ form.min_price.errors }}
-    {{ form.max_price.label_tag }} {{ form.max_price }} {{ form.max_price.errors }}
-    {{ form.in_stock }} {{ form.in_stock.label_tag }}
-    {{ form.sort.label_tag }} {{ form.sort }}
-    <button type="submit">Apply</button>
-  </form>
-
-  <p>{{ page.paginator.count }} product{{ page.paginator.count|pluralize }}</p>
-
-  <ul>
-    {% for product in products %}
-      <li>
-        <a href="{% url 'catalog:product_detail' product.slug %}">
-          {% with image=product.primary_image %}
-            {% if image %}<img src="{{ image.display_url }}" alt="{{ image.alt_text }}" width="200" height="200" loading="lazy">{% endif %}
-          {% endwith %}
-          {{ product.name }}
-        </a>
-        — from {{ product.min_price_paisa|taka }}
-        {% if not product.in_stock %}— Out of stock{% endif %}
-      </li>
-    {% empty %}
-      <li>No products match. {% if not request.GET %}Run <code>make seed</code>.{% endif %}</li>
-    {% endfor %}
-  </ul>
-
-  {% if page.has_other_pages %}
-    <nav aria-label="Pages">
-      {% if page.has_previous %}<a href="?{% if querystring %}{{ querystring }}&amp;{% endif %}page={{ page.previous_page_number }}" rel="prev">Previous</a>{% endif %}
-      Page {{ page.number }} of {{ page.paginator.num_pages }}
-      {% if page.has_next %}<a href="?{% if querystring %}{{ querystring }}&amp;{% endif %}page={{ page.next_page_number }}" rel="next">Next</a>{% endif %}
-    </nav>
+  {% url 'catalog:product_list' as list_url %}
+  {% if current_category %}
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+      <li><a href="{{ list_url }}">All products</a></li>
+      {% if current_category.parent %}<li><a href="?category={{ current_category.parent.slug }}">{{ current_category.parent.name }}</a></li>{% endif %}
+      <li><span aria-current="page">{{ current_category.name }}</span></li>
+    </ol></nav>
   {% endif %}
+  <h1>{% if current_category %}{{ current_category.name }}{% else %}All products{% endif %}</h1>
+
+  <div class="layout-sidebar">
+    <aside class="stack">
+      <nav class="category-nav" aria-label="Categories">
+        <h2 class="h-label">Categories</h2>
+        <ul>
+          <li><a href="{{ list_url }}"{% if not current_category %} aria-current="page"{% endif %}>All products</a></li>
+          {% for top in categories %}
+            <li>
+              <a href="?category={{ top.slug }}"{% if current_category.pk == top.pk %} aria-current="page"{% endif %}>{{ top.name }}</a>
+              {% if top.children.all %}
+                <ul>
+                  {% for child in top.children.all %}
+                    <li><a href="?category={{ child.slug }}"{% if current_category.pk == child.pk %} aria-current="page"{% endif %}>{{ child.name }}</a></li>
+                  {% endfor %}
+                </ul>
+              {% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      </nav>
+
+      {# CAT-4/CAT-6. Plain GET without JavaScript. With HTMX: re-runs on change (and 400 ms after typing in the #}
+      {# search box), swaps only #results, updates the URL, and drops an older request if a newer one starts. #}
+      <form class="form filter-form" method="get" action="{{ list_url }}" role="search" aria-label="Search and filter products"
+            hx-get="{{ list_url }}" hx-target="#results" hx-push-url="true" hx-sync="this:replace"
+            hx-trigger="submit, change, input changed delay:400ms from:#id_q" hx-indicator="#results">
+        <h2 class="h-label">Filter</h2>
+        {% if filters.category_slug %}<input type="hidden" name="category" value="{{ filters.category_slug }}">{% endif %}
+        {{ form.q.as_field_group }}
+        <div class="field-row">
+          {{ form.min_price.as_field_group }}
+          {{ form.max_price.as_field_group }}
+        </div>
+        {{ form.in_stock.as_field_group }}
+        {{ form.sort.as_field_group }}
+        <div class="form-actions">
+          <button class="btn btn--primary" type="submit">Apply</button>
+          {% if is_filtered %}<a href="{% if current_category %}?category={{ current_category.slug }}{% else %}{{ list_url }}{% endif %}">Clear filters</a>{% endif %}
+        </div>
+      </form>
+    </aside>
+
+    {# Swapped by the filter form and the pagination links; the count has role=status so screen readers hear the new number. #}
+    <section id="results" class="is-loading-region" aria-label="Products">
+      {% include "catalog/_results.html" %}
+    </section>
+  </div>
 {% endblock %}

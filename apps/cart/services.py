@@ -65,6 +65,14 @@ class CartWarning:
     quantity: int | None = None  # the new quantity, for the REDUCED_* kinds
     old_price_paisa: int | None = None
     new_price_paisa: int | None = None
+    variant_label: str = ""  # "Size: M", so two lines of the same product can be told apart
+
+    @property
+    def item_name(self) -> str:
+        """ "Blue Shirt (Size: M)", or just "Blue Shirt" for a product without options."""
+        if self.variant_label:
+            return f"{self.product_name} ({self.variant_label})"
+        return self.product_name
 
     @property
     def text(self) -> str:
@@ -81,6 +89,7 @@ class CartLine:
     unit_price_paisa: int
     quantity: int
     max_quantity: int  # min(stock, 10): the most this line may hold right now
+    variant_label: str = ""
 
     @property
     def line_total_paisa(self) -> int:
@@ -187,6 +196,18 @@ def _limit(stock: int) -> int:
     return min(stock, MAX_PER_LINE)
 
 
+def _unavailable(snap: catalog_selectors.VariantSnapshot | None) -> CartWarning:
+    if snap is None:  # the variant was deleted: nothing left to name it by
+        return CartWarning(WarningKind.UNAVAILABLE, "")
+    return CartWarning(WarningKind.UNAVAILABLE, snap.product_name, variant_label=snap.variant_label)
+
+
+def _out_of_stock(snap: catalog_selectors.VariantSnapshot) -> CartWarning:
+    return CartWarning(
+        WarningKind.OUT_OF_STOCK, snap.product_name, variant_label=snap.variant_label
+    )
+
+
 def _normalise(
     stored: Mapping[int, StoredLine],
 ) -> tuple[dict[int, StoredLine], list[CartLine], list[CartWarning]]:
@@ -204,11 +225,10 @@ def _normalise(
         line = stored[vid]
         snap = snapshots.get(vid)
         if snap is None or not snap.is_available:
-            name = snap.product_name if snap else ""
-            warnings.append(CartWarning(WarningKind.UNAVAILABLE, name))
+            warnings.append(_unavailable(snap))
             continue
         if snap.stock < 1:
-            warnings.append(CartWarning(WarningKind.OUT_OF_STOCK, snap.product_name))
+            warnings.append(_out_of_stock(snap))
             continue
         limit = _limit(snap.stock)
         if line.quantity > limit:
@@ -217,7 +237,11 @@ def _normalise(
                 if snap.stock < MAX_PER_LINE
                 else WarningKind.REDUCED_TO_LIMIT
             )
-            warnings.append(CartWarning(kind, snap.product_name, quantity=limit))
+            warnings.append(
+                CartWarning(
+                    kind, snap.product_name, quantity=limit, variant_label=snap.variant_label
+                )
+            )
             line = replace(line, quantity=limit)
         if line.added_price_paisa is not None and line.added_price_paisa != snap.price_paisa:
             warnings.append(
@@ -226,6 +250,7 @@ def _normalise(
                     snap.product_name,
                     old_price_paisa=line.added_price_paisa,
                     new_price_paisa=snap.price_paisa,
+                    variant_label=snap.variant_label,
                 )
             )
         # Shown once: from now on the current price is the baseline.
@@ -240,6 +265,7 @@ def _normalise(
                 unit_price_paisa=snap.price_paisa,
                 quantity=line.quantity,
                 max_quantity=limit,
+                variant_label=snap.variant_label,
             )
         )
     return kept, lines, warnings
@@ -294,11 +320,10 @@ class CartService:
             for vid, quantity in lines:
                 snap = snapshots.get(vid)
                 if snap is None or not snap.is_available:
-                    name = snap.product_name if snap else ""
-                    warnings.append(CartWarning(WarningKind.UNAVAILABLE, name))
+                    warnings.append(_unavailable(snap))
                     continue
                 if snap.stock < 1:
-                    warnings.append(CartWarning(WarningKind.OUT_OF_STOCK, snap.product_name))
+                    warnings.append(_out_of_stock(snap))
                     continue
                 current = stored.get(vid)
                 wanted = (current.quantity if current else 0) + quantity
@@ -309,7 +334,14 @@ class CartService:
                         if snap.stock < MAX_PER_LINE
                         else WarningKind.REDUCED_TO_LIMIT
                     )
-                    warnings.append(CartWarning(kind, snap.product_name, quantity=limit))
+                    warnings.append(
+                        CartWarning(
+                            kind,
+                            snap.product_name,
+                            quantity=limit,
+                            variant_label=snap.variant_label,
+                        )
+                    )
                 price = current.added_price_paisa if current else snap.price_paisa
                 stored[vid] = StoredLine(quantity=min(wanted, limit), added_price_paisa=price)
             self.store.save(stored)

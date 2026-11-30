@@ -1,0 +1,1 @@
+{# Badge. `{% include "components/badge.html" with tone="success" label="In stock" %}`; tones: neutral info success warning danger sale. #}<span class="badge badge--{{ tone|default:'neutral' }}"{% if status %} data-status="{{ status }}"{% endif %}>{{ label }}</span>

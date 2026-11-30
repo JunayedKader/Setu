@@ -2,22 +2,26 @@
 {% load money %}
 {% block title %}Checkout: shipping · Setu{% endblock %}
 {% block content %}
-  <h1>Checkout</h1>
-  {% include "orders/_steps.html" with current=2 %}
-  <form method="post" novalidate>
-    {% csrf_token %}
-    <fieldset>
-      <legend>Delivery area</legend>
-      {{ form.zone.errors }}
-      {% for value, label, shipping_paisa in options %}
-        <p>
-          <input type="radio" name="zone" id="zone-{{ value }}" value="{{ value }}"
-                 {% if selected == value %}checked{% endif %} required>
-          <label for="zone-{{ value }}">{{ label }} — {% if shipping_paisa %}{{ shipping_paisa|taka }}{% else %}Free{% endif %}</label>
-        </p>
-      {% endfor %}
-    </fieldset>
-    <p>Subtotal: {{ subtotal_paisa|taka }}. Shipping is free for orders from {{ free_from_paisa|taka }}.</p>
-    <button type="submit">Continue to payment</button>
-  </form>
+  <div class="page-medium">
+    <h1>Checkout</h1>
+    {% include "orders/_steps.html" with current=2 %}
+    <form class="form" method="post" novalidate>
+      {% csrf_token %}
+      <fieldset{% if form.zone.errors %} aria-describedby="zone_error"{% endif %}>
+        <legend>Delivery area</legend>
+        {% if form.zone.errors %}<ul class="field__errors" id="zone_error">{% for e in form.zone.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+        <div class="radio-cards">
+          {% for value, label, shipping_paisa in options %}
+            {% if shipping_paisa %}
+              {% include "components/radio_card.html" with name="zone" id="zone-"|add:value value=value title=label aside=shipping_paisa|taka %}
+            {% else %}
+              {% include "components/radio_card.html" with name="zone" id="zone-"|add:value value=value title=label aside="Free" %}
+            {% endif %}
+          {% endfor %}
+        </div>
+      </fieldset>
+      <p class="text-muted">Your items come to {{ subtotal_paisa|taka }}. Delivery is free on orders of {{ free_from_paisa|taka }} or more.</p>
+      <div class="form-actions"><button class="btn btn--primary" type="submit">Continue to payment</button></div>
+    </form>
+  </div>
 {% endblock %}

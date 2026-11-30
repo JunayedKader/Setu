@@ -2,29 +2,29 @@
 {% load money %}
 {% block title %}Your orders · Setu{% endblock %}
 {% block content %}
+  <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+    <li><a href="{% url 'accounts:account' %}">Your account</a></li><li><span aria-current="page">Orders</span></li>
+  </ol></nav>
   <h1>Your orders</h1>
   {% if page.object_list %}
-    <table>
-      <thead><tr><th scope="col">Order</th><th scope="col">Placed</th><th scope="col">Status</th><th scope="col">Total</th></tr></thead>
-      <tbody>
-        {% for order in page.object_list %}
-          <tr>
-            <td><a href="{% url 'order_pages:detail' order.number %}">{{ order.number }}</a></td>
-            <td>{{ order.created_at|date:"j M Y" }}</td>
-            <td>{{ order.get_status_display }}</td>
-            <td>{{ order.total_paisa|taka }}</td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% if page.has_other_pages %}
-      <nav aria-label="Pages">
-        {% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">Newer</a>{% endif %}
-        Page {{ page.number }} of {{ page.paginator.num_pages }}
-        {% if page.has_next %}<a href="?page={{ page.next_page_number }}">Older</a>{% endif %}
-      </nav>
-    {% endif %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th scope="col">Order</th><th scope="col">Placed</th><th scope="col">Status</th><th scope="col" class="num">Total</th></tr></thead>
+        <tbody>
+          {% for order in page.object_list %}
+            <tr>
+              <td><a href="{% url 'order_pages:detail' order.number %}">{{ order.number }}</a></td>
+              <td class="nowrap">{{ order.created_at|date:"j M Y" }}</td>
+              <td>{% include "components/status_badge.html" with status=order.status label=order.get_status_display %}</td>
+              <td class="num">{{ order.total_paisa|taka }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% include "components/pagination.html" with page=page prev_label="Newer" next_label="Older" %}
   {% else %}
-    <p>You haven't placed any orders yet. <a href="{% url 'catalog:product_list' %}">Start shopping</a></p>
+    {% url 'catalog:product_list' as products_url %}
+    {% include "components/empty_state.html" with title="No orders yet" text="You haven't placed any orders yet. When you do, you can follow them here." action_url=products_url action_label="Start shopping" %}
   {% endif %}
 {% endblock %}

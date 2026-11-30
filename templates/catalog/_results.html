@@ -1,0 +1,36 @@
+{% load money %}
+{# The product grid: inside product_list.html, and on its own as the HTMX response to the filters (CAT-4). #}
+<div class="results-bar">
+  <p class="text-muted" role="status" data-result-count>{{ page.paginator.count }} product{{ page.paginator.count|pluralize }}{% if filters.query %} for “{{ filters.query }}”{% endif %}</p>
+  <p class="loading htmx-indicator"><span class="spinner" aria-hidden="true"></span>Updating…</p>
+</div>
+
+{% if products %}
+  <ul class="product-grid">
+    {% for product in products %}
+      <li class="card product-card">
+        {% with image=product.primary_image %}
+          {% if image %}
+            <img class="product-card__image" src="{{ image.display_url }}" alt="" width="400" height="400" loading="lazy">
+          {% else %}
+            <div class="product-card__placeholder" aria-hidden="true">No photo yet</div>
+          {% endif %}
+        {% endwith %}
+        <div class="product-card__body">
+          <a class="product-card__name" href="{% url 'catalog:product_detail' product.slug %}">{{ product.name }}</a>
+          <p class="product-card__price">from {{ product.min_price_paisa|taka }}</p>
+          {% if not product.in_stock %}<p>{% include "components/badge.html" with tone="neutral" label="Out of stock" %}</p>{% endif %}
+        </div>
+      </li>
+    {% endfor %}
+  </ul>
+  {# Boosted: the page links swap #results only (product links stay normal links). #}
+  <div hx-boost="true" hx-target="#results" hx-push-url="true" hx-indicator="#results">
+    {% include "components/pagination.html" with page=page %}
+  </div>
+{% elif is_filtered %}
+  {% url 'catalog:product_list' as list_url %}
+  {% include "components/empty_state.html" with title="Nothing matches these filters" text="Try a different search word, a wider price range, or turn off “In stock only”." action_url=list_url action_label="Show all products" %}
+{% else %}
+  {% include "components/empty_state.html" with title="No products here yet" text="Nothing is listed in this section at the moment. Please check back soon." %}
+{% endif %}

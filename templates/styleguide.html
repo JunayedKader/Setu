@@ -1,0 +1,271 @@
+{% extends "base.html" %}
+{% block title %}Style guide · Setu{% endblock %}
+{% load static %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/styleguide.css' %}">{% endblock %}
+{% block content %}
+  <div class="prose">
+    <h1>Style guide</h1>
+    <p class="text-muted">Every design token and component in Setu, in each of its states. All examples use made-up
+      data. Tokens live in <code>static/css/tokens.css</code>, components in <code>static/css/components.css</code>
+      and <code>templates/components/</code>.</p>
+  </div>
+
+  <nav aria-label="Style guide sections" class="cluster text-sm">
+    <a href="#colour">Colour</a><a href="#type">Type</a><a href="#space">Spacing</a><a href="#buttons">Buttons</a>
+    <a href="#forms">Forms</a><a href="#cards">Cards</a><a href="#alerts">Alerts</a><a href="#badges">Badges</a>
+    <a href="#tables">Tables</a><a href="#navigation">Navigation</a><a href="#shop">Shop parts</a><a href="#states">States</a>
+  </nav>
+
+  {# ------------------------------------------------------------------ colour #}
+  <section class="sg-section" id="colour" aria-labelledby="h-colour">
+    <h2 id="h-colour">Colour</h2>
+    <p class="prose text-muted">Every text colour meets WCAG AA (4.5:1) on the background it's used on; input borders and
+      the focus ring meet 3:1. Status is never shown by colour alone: badges and alerts always say it in words.</p>
+    {% for group, swatches in colours %}
+      <h3>{{ group }}</h3>
+      <ul class="sg-swatches">
+        {% for s in swatches %}
+          <li class="sg-swatch">
+            <div class="sg-swatch__chip" data-token="{{ s.token }}"></div>
+            <div class="sg-swatch__meta"><code>{{ s.token }}</code><br><code>{{ s.value }}</code><br>
+              <span class="text-muted">{{ s.use }}</span></div>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endfor %}
+  </section>
+
+  {# ------------------------------------------------------------------ type #}
+  <section class="sg-section" id="type" aria-labelledby="h-type">
+    <h2 id="h-type">Typography</h2>
+    <p class="prose text-muted">System font stack: no font files to download. Bangla falls back to the operating
+      system's font: সেতু — বাংলাদেশের অনলাইন দোকান।</p>
+    <div class="stack">
+      {% for token, size, use in type_scale %}
+        <div class="cluster">
+          <span class="sg-type" data-token="{{ token }}">Setu sells shirts ৳1,250</span>
+          <span class="text-muted text-sm"><code>{{ token }}</code> {{ size }} · {{ use }}</span>
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  {# ------------------------------------------------------------------ spacing #}
+  <section class="sg-section" id="space" aria-labelledby="h-space">
+    <h2 id="h-space">Spacing</h2>
+    <p class="text-muted">A 4px grid. Controls are 44px high (36px for small buttons) so they're easy to tap.</p>
+    <div class="stack-sm">
+      {% for n in spacing %}
+        <div class="sg-space"><code>--space-{{ n }}</code><span class="sg-space__bar" data-space="{{ n }}"></span></div>
+      {% endfor %}
+    </div>
+  </section>
+
+  {# ------------------------------------------------------------------ buttons #}
+  <section class="sg-section" id="buttons" aria-labelledby="h-buttons">
+    <h2 id="h-buttons">Buttons</h2>
+    <p class="prose text-muted">One primary button per form or card. Links that act (log out, remove) are real
+      <code>&lt;button&gt;</code>s styled as links. While an HTMX request runs, its button is disabled so it can't be
+      sent twice.</p>
+    <div class="stack">
+      <div class="cluster">
+        <button class="btn btn--primary" type="button">Add to cart</button>
+        <button class="btn" type="button">Secondary</button>
+        <button class="btn btn--danger" type="button">Cancel order</button>
+        <button class="btn btn--link" type="button">Remove</button>
+        <a class="btn" href="#buttons">Link as button</a>
+      </div>
+      <div class="cluster">
+        <button class="btn btn--primary btn--sm" type="button">Small primary</button>
+        <button class="btn btn--sm" type="button">Small</button>
+        <button class="btn btn--primary" type="button" disabled>Disabled</button>
+        <button class="btn btn--primary htmx-request" type="button" disabled>
+          <span class="spinner htmx-indicator" aria-hidden="true"></span> Adding…
+        </button>
+      </div>
+      <div class="page-narrow"><button class="btn btn--primary btn--block" type="button">Full width (checkout)</button></div>
+    </div>
+  </section>
+
+  {# ------------------------------------------------------------------ forms #}
+  <section class="sg-section" id="forms" aria-labelledby="h-forms">
+    <h2 id="h-forms">Form fields</h2>
+    <p class="prose text-muted">Every <code>{% templatetag openvariable %} form {% templatetag closevariable %}</code> renders
+      like this. Labels are always visible; required fields are marked; help text and errors are linked to the input
+      for screen readers, and the input keeps what was typed.</p>
+    <div class="layout-summary">
+      <div class="card"><div class="card__body">
+        <h3 class="card__title">Empty</h3>
+        <form class="form" novalidate>
+          {{ form }}
+          <div class="form-actions"><button class="btn btn--primary" type="button">Save</button></div>
+        </form>
+      </div></div>
+      <div class="card"><div class="card__body">
+        <h3 class="card__title">With errors</h3>
+        <form class="form" novalidate>
+          {{ invalid_form.name.as_field_group }}
+          {{ invalid_form.email.as_field_group }}
+          <div class="form-actions"><button class="btn btn--primary" type="button">Save</button></div>
+        </form>
+        <hr>
+        <h3 class="card__title">Form-wide error</h3>
+        <div class="alert alert--error form-errors" role="alert"><div>Please enter a correct email and password.</div></div>
+      </div></div>
+    </div>
+
+    <h3>Radio cards</h3>
+    <p class="prose text-muted">For choices that need a sentence or a price: delivery area, payment method.</p>
+    <fieldset class="page-medium">
+      <legend>Delivery area</legend>
+      <div class="radio-cards">
+        {% for value, title, hint, aside in shipping_options %}
+          {% include "components/radio_card.html" with name="sg-zone" id="sg-zone-"|add:value value=value title=title hint=hint aside=aside checked=forloop.first %}
+        {% endfor %}
+        {% include "components/radio_card.html" with name="sg-zone" id="sg-zone-off" value="off" title="Cash on delivery" hint="Not available for this order" disabled=True %}
+      </div>
+    </fieldset>
+  </section>
+
+  {# ------------------------------------------------------------------ cards #}
+  <section class="sg-section" id="cards" aria-labelledby="h-cards">
+    <h2 id="h-cards">Cards</h2>
+    <div class="grid sg-cards">
+      <div class="card"><div class="card__body">
+        <h3 class="card__title">Plain card</h3>
+        <p>A surface for one thing: an address, an order summary.</p>
+      </div></div>
+      <div class="card">
+        <div class="card__header"><h3 class="card__title">With header and footer</h3></div>
+        <div class="card__body"><p>Body text.</p></div>
+        <div class="card__footer cluster"><button class="btn btn--sm" type="button">Edit</button>
+          <button class="btn btn--link btn--sm btn--danger-text" type="button">Delete</button></div>
+      </div>
+      <div class="card"><div class="card__body">
+        <h3 class="card__title">Order summary</h3>
+        <dl class="summary">
+          <dt>Subtotal</dt><dd>৳2,400</dd>
+          <dt>Shipping</dt><dd>৳60</dd>
+          <dt class="summary__total">Total</dt><dd class="summary__total">৳2,460</dd>
+        </dl>
+        <button class="btn btn--primary btn--block" type="button">Checkout</button>
+      </div></div>
+    </div>
+  </section>
+
+  {# ------------------------------------------------------------------ alerts #}
+  <section class="sg-section" id="alerts" aria-labelledby="h-alerts">
+    <h2 id="h-alerts">Alerts</h2>
+    <p class="prose text-muted">Django messages, cart warnings and form-wide errors all use these.</p>
+    <div class="alert alert--info"><div><span class="alert__title">Info</span>Cash on delivery is available for orders up to ৳10,000.</div></div>
+    <div class="alert alert--success"><div><span class="alert__title">Success</span>Your address was saved.</div></div>
+    <div class="alert alert--warning"><div><span class="alert__title">Warning</span>Only 2 of Blue Shirt — size M are available, so the quantity is now 2.</div></div>
+    <div class="alert alert--error"><div><span class="alert__title">Error</span>The payment failed. <a href="#alerts">Try again</a></div></div>
+  </section>
+
+  {# ------------------------------------------------------------------ badges #}
+  <section class="sg-section" id="badges" aria-labelledby="h-badges">
+    <h2 id="h-badges">Badges</h2>
+    <h3>Order status</h3>
+    <p class="cluster">{% for value, label in order_statuses %}{% include "components/status_badge.html" with status=value label=label %}{% endfor %}</p>
+    <h3>Payment status</h3>
+    <p class="cluster">{% for value, label in payment_statuses %}{% include "components/status_badge.html" with status=value label=label %}{% endfor %}</p>
+    <h3>Product</h3>
+    <p class="cluster">
+      {% include "components/badge.html" with tone="success" label="In stock" %}
+      {% include "components/badge.html" with tone="warning" label="Only 3 left" %}
+      {% include "components/badge.html" with tone="neutral" label="Out of stock" %}
+      {% include "components/badge.html" with tone="sale" label="Sale" %}
+    </p>
+  </section>
+
+  {# ------------------------------------------------------------------ tables #}
+  <section class="sg-section" id="tables" aria-labelledby="h-tables">
+    <h2 id="h-tables">Tables</h2>
+    <p class="prose text-muted">Wide tables scroll sideways inside their frame on small screens; money is right-aligned.</p>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th scope="col">Order</th><th scope="col">Placed</th><th scope="col">Status</th><th scope="col" class="num">Total</th></tr></thead>
+        <tbody>
+          <tr><td><a href="#tables">SETU-2026-000012</a></td><td>1 Dec 2026</td><td>{% include "components/status_badge.html" with status="shipped" label="Shipped" %}</td><td class="num">৳2,460</td></tr>
+          <tr><td><a href="#tables">SETU-2026-000009</a></td><td>28 Nov 2026</td><td>{% include "components/status_badge.html" with status="delivered" label="Delivered" %}</td><td class="num">৳890</td></tr>
+          <tr><td><a href="#tables">SETU-2026-000004</a></td><td>20 Nov 2026</td><td>{% include "components/status_badge.html" with status="cancelled" label="Cancelled" %}</td><td class="num">৳12,000</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {# ------------------------------------------------------------------ navigation #}
+  <section class="sg-section" id="navigation" aria-labelledby="h-navigation">
+    <h2 id="h-navigation">Navigation</h2>
+    <h3>Breadcrumbs</h3>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+      <li><a href="#navigation">Products</a></li><li><a href="#navigation">Fashion</a></li><li><span aria-current="page">Shirts</span></li>
+    </ol></nav>
+    <h3>Checkout steps</h3>
+    {% include "orders/_steps.html" with current=3 %}
+    <h3>Pagination</h3>
+    {% include "components/pagination.html" with page=page %}
+  </section>
+
+  {# ------------------------------------------------------------------ shop parts #}
+  <section class="sg-section" id="shop" aria-labelledby="h-shop">
+    <h2 id="h-shop">Shop parts</h2>
+    <h3>Product cards</h3>
+    <ul class="product-grid">
+      <li class="card product-card">
+        <div class="product-card__placeholder" aria-hidden="true">No photo</div>
+        <div class="product-card__body">
+          <a class="product-card__name" href="#shop">Cotton panjabi</a>
+          <p class="text-sm text-muted">from <span class="price">৳1,850</span></p>
+        </div>
+      </li>
+      <li class="card product-card">
+        <div class="product-card__placeholder" aria-hidden="true">No photo</div>
+        <div class="product-card__body">
+          <a class="product-card__name" href="#shop">Jamdani saree</a>
+          <p class="text-sm"><span class="price price--sale">৳6,500</span> <s class="price--was">৳8,000</s></p>
+          <p>{% include "components/badge.html" with tone="sale" label="Sale" %}</p>
+        </div>
+      </li>
+      <li class="card product-card">
+        <div class="product-card__placeholder" aria-hidden="true">No photo</div>
+        <div class="product-card__body">
+          <a class="product-card__name" href="#shop">Leather sandals</a>
+          <p class="text-sm text-muted">from <span class="price">৳1,200</span></p>
+          <p>{% include "components/badge.html" with tone="neutral" label="Out of stock" %}</p>
+        </div>
+      </li>
+    </ul>
+    <h3>Prices</h3>
+    <p class="cluster"><span class="price">৳1,250</span> <span><span class="price price--sale">৳990</span> <s class="price--was">৳1,250</s></span></p>
+  </section>
+
+  {# ------------------------------------------------------------------ states #}
+  <section class="sg-section" id="states" aria-labelledby="h-states">
+    <h2 id="h-states">Loading, empty and error states</h2>
+    <h3>Loading</h3>
+    <p class="prose text-muted">Shown only while an HTMX request runs, and only if it takes longer than 200 ms, so fast
+      responses don't flash.</p>
+    <div class="stack">
+      <p class="loading htmx-request"><span class="spinner htmx-indicator" aria-hidden="true"></span><span class="htmx-indicator">Updating results…</span></p>
+      <div class="stack-sm" aria-hidden="true">
+        <div class="skeleton sg-skeleton"></div>
+        <div class="skeleton sg-skeleton sg-skeleton--short"></div>
+      </div>
+    </div>
+    <h3>Empty</h3>
+    {% url 'catalog:product_list' as products_url %}
+    {% include "components/empty_state.html" with title="Your cart is empty" text="Find something you like and add it here." action_url=products_url action_label="Browse products" %}
+    <h3>Error</h3>
+    <p class="prose text-muted">When an HTMX request fails (server error or no connection), this alert appears at the
+      top of the page. Error pages (404, 500) use the same layout.</p>
+    <div class="alert alert--error" role="presentation">Something went wrong on our side. Please try again in a moment.</div>
+    <div class="card"><div class="card__body error-page">
+      <p class="error-page__code">Error 404</p>
+      <h3>We couldn't find that page</h3>
+      <p class="text-muted">The link may be old, or the product is no longer sold.</p>
+      <p><a class="btn btn--primary" href="{{ products_url }}">Browse products</a></p>
+    </div></div>
+  </section>
+{% endblock %}

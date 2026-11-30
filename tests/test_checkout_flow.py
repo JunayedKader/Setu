@@ -82,8 +82,10 @@ class TestShipping:
         _cart(client)
         client.post("/checkout/address/", GUEST)
         page = client.get("/checkout/shipping/").content.decode()
-        assert "Inside Dhaka — ৳60" in page
-        assert "Outside Dhaka — ৳120" in page
+        assert 'radio-card__title">Inside Dhaka</span>' in page
+        assert 'radio-card__aside">৳60</span>' in page
+        assert 'radio-card__title">Outside Dhaka</span>' in page
+        assert 'radio-card__aside">৳120</span>' in page
 
     def test_free_from_3000(self, client: Client) -> None:
         _cart(client, price_paisa=300_000)
@@ -142,7 +144,7 @@ class TestReview:
         response = client.post("/checkout/review/", follow=True)
 
         assert response.redirect_chain == [("/cart/", 302)]
-        assert "The price of Kettle changed" in response.content.decode()
+        assert "The price of Kettle (Size: M) changed" in response.content.decode()
         assert not Order.objects.exists()
 
     def test_cod_that_went_over_the_limit_goes_back_to_payment(self, client: Client) -> None:

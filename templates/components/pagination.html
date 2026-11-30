@@ -1,0 +1,16 @@
+{% comment %}
+Pagination for a Django Page. Keeps the current query string (filters) and only changes `page`, using
+Django's `{% querystring %}` tag (5.1+). `prev_label` / `next_label` default to Previous / Next.
+`{% include "components/pagination.html" with page=page %}`
+{% endcomment %}
+{% if page.has_other_pages %}
+  <nav class="pagination" aria-label="Pages">
+    {% if page.has_previous %}
+      <a class="btn btn--sm" href="{% querystring page=page.previous_page_number %}" rel="prev">← {{ prev_label|default:"Previous" }}</a>
+    {% endif %}
+    <span class="text-muted text-sm">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}
+      <a class="btn btn--sm" href="{% querystring page=page.next_page_number %}" rel="next">{{ next_label|default:"Next" }} →</a>
+    {% endif %}
+  </nav>
+{% endif %}

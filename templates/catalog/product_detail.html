@@ -2,39 +2,57 @@
 {% load money %}
 {% block title %}{{ product.name }} · Setu{% endblock %}
 {% block content %}
-  <p>
-    <a href="{% url 'catalog:product_list' %}">Products</a>
-    {% if product.category.parent %} › <a href="{% url 'catalog:product_list' %}?category={{ product.category.parent.slug }}">{{ product.category.parent.name }}</a>{% endif %}
-    › <a href="{% url 'catalog:product_list' %}?category={{ product.category.slug }}">{{ product.category.name }}</a>
-  </p>
-  <h1>{{ product.name }}</h1>
+  <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+    <li><a href="{% url 'catalog:product_list' %}">All products</a></li>
+    {% if product.category.parent %}<li><a href="{% url 'catalog:product_list' %}?category={{ product.category.parent.slug }}">{{ product.category.parent.name }}</a></li>{% endif %}
+    <li><a href="{% url 'catalog:product_list' %}?category={{ product.category.slug }}">{{ product.category.name }}</a></li>
+  </ol></nav>
 
-  {% for image in product.images.all %}
-    <img src="{{ image.image.url }}" alt="{{ image.alt_text }}" width="400" height="400"{% if not forloop.first %} loading="lazy"{% endif %}>
-  {% endfor %}
+  <div class="product-layout">
+    <div class="gallery">
+      {% for image in product.images.all %}
+        <img src="{{ image.image.url }}" alt="{{ image.alt_text }}" width="400" height="400"{% if not forloop.first %} loading="lazy"{% endif %}>
+      {% empty %}
+        <div class="product-card__placeholder" aria-hidden="true">No photo yet</div>
+      {% endfor %}
+    </div>
 
-  <p>{{ product.description }}</p>
+    <div class="stack">
+      <h1>{{ product.name }}</h1>
+      {% if product.description %}<p class="prose">{{ product.description|linebreaksbr }}</p>{% endif %}
 
-  <ul>
-    {% for variant in product.variants.all %}
-      <li>
-        {% if variant.attributes_label %}{{ variant.attributes_label }} — {% endif %}
-        {% if variant.is_on_sale %}<s>{{ variant.compare_at_price_paisa|taka }}</s>{% endif %}
-        <strong>{{ variant.price_paisa|taka }}</strong>
-        — <span data-availability="{{ variant.availability }}">{{ variant.availability_label }}</span>
-        {% if variant.stock > 0 %}
-          {# CRT-5: with HTMX the result appears in the status line; without it, a normal POST. #}
-          <form method="post" action="{% url 'cart:add' %}"
-                hx-post="{% url 'cart:add' %}" hx-target="#added-{{ variant.pk }}">
-            {% csrf_token %}
-            <input type="hidden" name="variant_id" value="{{ variant.pk }}">
-            <label for="qty-{{ variant.pk }}">Quantity</label>
-            <input id="qty-{{ variant.pk }}" type="number" name="quantity" value="1" min="1" max="10">
-            <button type="submit">Add to cart</button>
-            <span id="added-{{ variant.pk }}" role="status"></span>
-          </form>
-        {% endif %}
-      </li>
-    {% endfor %}
-  </ul>
+      <h2 class="h-label">{% if product.variants.all|length > 1 %}Choose an option{% else %}Buy{% endif %}</h2>
+      <ul class="variant-list list-plain">
+        {% for variant in product.variants.all %}
+          <li class="variant">
+            <div class="stack-sm">
+              {% if variant.attributes_label %}<p class="variant__name">{{ variant.attributes_label }}</p>{% endif %}
+              <p class="cluster">
+                <span class="price{% if variant.is_on_sale %} price--sale{% endif %}"><strong>{{ variant.price_paisa|taka }}</strong></span>
+                {% if variant.is_on_sale %}<span class="price--was">was <s>{{ variant.compare_at_price_paisa|taka }}</s></span>{% endif %}
+                <span class="badge badge--{% if variant.availability == 'in_stock' %}success{% elif variant.availability == 'low' %}warning{% else %}neutral{% endif %}" data-availability="{{ variant.availability }}">{{ variant.availability_label }}</span>
+              </p>
+            </div>
+            {% if variant.stock > 0 %}
+              {# CRT-5: with HTMX the result appears next to the button; without it, a normal POST to the cart. #}
+              {# max is min(stock, 10) (CRT-3); the server checks again. #}
+              <form class="add-to-cart" method="post" action="{% url 'cart:add' %}"
+                    hx-post="{% url 'cart:add' %}" hx-target="#added-{{ variant.pk }}" hx-disabled-elt="find button">
+                {% csrf_token %}
+                <input type="hidden" name="variant_id" value="{{ variant.pk }}">
+                <label class="visually-hidden" for="qty-{{ variant.pk }}">Quantity{% if variant.attributes_label %} ({{ variant.attributes_label }}){% endif %}</label>
+                <input class="input input--qty" id="qty-{{ variant.pk }}" type="number" name="quantity" value="1" min="1"
+                       max="{% if variant.stock < 10 %}{{ variant.stock }}{% else %}10{% endif %}" inputmode="numeric">
+                <button class="btn btn--primary" type="submit">
+                  <span class="spinner htmx-indicator" aria-hidden="true"></span>Add to cart
+                </button>
+                <span class="add-to-cart__status" id="added-{{ variant.pk }}" role="status"></span>
+              </form>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+      <p class="text-sm text-muted">Delivery charge and cash on delivery are shown at checkout.</p>
+    </div>
+  </div>
 {% endblock %}
