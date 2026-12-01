@@ -351,9 +351,7 @@ legend { font-weight: var(--weight-semibold); font-size: var(--text-lg); padding
 .gallery { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); }
 .gallery img { border-radius: var(--radius-md); background: var(--color-surface-muted); aspect-ratio: 1 / 1; object-fit: cover; width: 100%; }
 
-.variant { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
-
-/* Small uppercase-free section label (sidebar headings, "Choose an option"). */
+/* Small uppercase-free section label (sidebar and packing-slip headings). */
 .h-label { font-size: var(--text-base); font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 
 .filter-form { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg);
@@ -371,10 +369,39 @@ legend { font-weight: var(--weight-semibold); font-size: var(--text-lg); padding
 @media (min-width: 48rem) { .product-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; } }
 .product-layout .gallery { grid-template-columns: 1fr; }
 .product-layout .gallery img:not(:first-child) { max-width: 8rem; }
-.variant-list { border-top: 1px solid var(--color-border); }
-.variant-list > li { padding-block: var(--space-4); border-bottom: 1px solid var(--color-border); }
-.variant__name { font-weight: var(--weight-semibold); }
-.variant p { margin: 0; }
+/* Buy box: option buttons, then quantity and Add to cart (one form). */
+.buy-box { display: flex; flex-direction: column; gap: var(--space-4); margin: 0; }
+.buy-box > p { margin: 0; }
+.option-picker { border: 0; padding: 0; margin: 0; min-width: 0; }
+.option-picker__legend { font-size: var(--text-base); font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
+.option-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+/* Option chip: the label of a visually hidden radio, so the whole chip is the click target.
+   Selected = brand border and tint (like .radio-card); out of stock = dashed and muted, no input. */
+.option-chip {
+  position: relative;
+  display: flex; flex-direction: column; gap: 0.125rem;
+  min-width: 5.5rem; min-height: var(--control-height);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
+}
+.option-chip:hover { border-color: var(--color-brand); }
+.option-chip:has(input:checked) { border-color: var(--color-brand); border-width: 2px; background: var(--color-brand-subtle);
+  padding: calc(var(--space-2) - 1px) calc(var(--space-3) - 1px); }
+.option-chip:has(input:focus-visible) { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.option-chip__title { font-weight: var(--weight-semibold); }
+.option-chip__price { font-size: var(--text-sm); }
+.option-chip__stock { font-size: var(--text-xs); font-weight: var(--weight-medium); }
+.option-chip__stock--success { color: var(--color-success-text); }
+.option-chip__stock--warning { color: var(--color-warning-text); }
+.option-chip__stock--neutral { color: var(--color-neutral-text); }
+.option-chip--out { cursor: not-allowed; border-style: dashed; border-color: var(--color-border); background: var(--color-surface-muted); }
+.option-chip--out:hover { border-color: var(--color-border); }
+.option-chip--out .option-chip__title { text-decoration: line-through; color: var(--color-text-muted); }
 .add-to-cart { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
 .add-to-cart__status { flex-basis: 100%; font-size: var(--text-sm); min-height: 1.25rem; }
 .add-to-cart__ok { color: var(--color-success-text); }

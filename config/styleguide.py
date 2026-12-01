@@ -12,6 +12,7 @@ from django.core.paginator import Paginator
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
 
+from apps.catalog.models import Variant
 from apps.orders.models import Order
 from apps.payments.models import Payment
 
@@ -72,6 +73,23 @@ TYPE_SCALE = [
 SPACING = ["1", "2", "3", "4", "5", "6", "8", "10", "12"]
 
 
+def demo_options() -> list[Variant]:
+    """Unsaved variants for the option chips: in stock, on sale, low stock, out of stock."""
+    return [
+        Variant(pk=9001, sku="SG-37", attributes={"size": "37"}, price_paisa=125_000, stock=40),
+        Variant(
+            pk=9002,
+            sku="SG-38",
+            attributes={"size": "38"},
+            price_paisa=99_000,
+            compare_at_price_paisa=125_000,
+            stock=12,
+        ),
+        Variant(pk=9003, sku="SG-39", attributes={"size": "39"}, price_paisa=125_000, stock=3),
+        Variant(pk=9004, sku="SG-40", attributes={"size": "40"}, price_paisa=125_000, stock=0),
+    ]
+
+
 class DemoForm(forms.Form):
     """Shows every field state: required, help text, an error, a select, a checkbox."""
 
@@ -105,6 +123,7 @@ def styleguide(request: HttpRequest) -> HttpResponse:
         "order_statuses": Order.Status.choices,
         "payment_statuses": Payment.Status.choices,
         "page": Paginator(range(100), 10).get_page(3),
+        "options": demo_options(),
         "shipping_options": [
             ("dhaka", "Inside Dhaka", "Delivery in 1-2 days", "৳60"),
             ("outside", "Outside Dhaka", "Delivery in 3-5 days", "৳120"),

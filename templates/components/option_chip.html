@@ -1,0 +1,25 @@
+{% load money %}
+{% comment %}
+Option chip: one choosable product option (a variant) on the product page. A real radio button,
+visually hidden but focusable; the whole chip is its label. Arrow keys move between options as in
+any radio group, and the form posts the checked one with no JavaScript.
+
+Out of stock: a plain chip with no input, so it can't be chosen and its ID is never posted.
+
+Params: variant; chosen (the variant selected first). data-max is read by static/js/setu.js to
+update the quantity limit when the choice changes.
+{% endcomment %}
+{% if variant.stock > 0 %}
+<label class="option-chip" for="option-{{ variant.pk }}">
+  <input class="visually-hidden" type="radio" name="variant_id" value="{{ variant.pk }}" id="option-{{ variant.pk }}" data-max="{{ variant.quantity_max }}"{% if variant.pk == chosen.pk %} checked{% endif %} required>
+  <span class="option-chip__title">{{ variant.options_label|default:variant.sku }}</span>
+  <span class="option-chip__price"><span class="price{% if variant.is_on_sale %} price--sale{% endif %}"><strong>{{ variant.price_paisa|taka }}</strong></span>{% if variant.is_on_sale %} <span class="price--was"><s>{{ variant.compare_at_price_paisa|taka }}</s></span>{% endif %}</span>
+  <span class="option-chip__stock option-chip__stock--{% if variant.availability == 'low' %}warning{% else %}success{% endif %}" data-availability="{{ variant.availability }}">{{ variant.availability_label }}</span>
+</label>
+{% else %}
+<span class="option-chip option-chip--out">
+  <span class="option-chip__title">{{ variant.options_label|default:variant.sku }}</span>
+  <span class="option-chip__price"><span class="price">{{ variant.price_paisa|taka }}</span></span>
+  <span class="option-chip__stock option-chip__stock--neutral" data-availability="{{ variant.availability }}">{{ variant.availability_label }}</span>
+</span>
+{% endif %}

@@ -99,6 +99,17 @@ class Product(models.Model):
     def in_stock(self) -> bool:
         return any(v.stock > 0 for v in self.variants.all())
 
+    @property
+    def first_in_stock_variant(self) -> "Variant | None":
+        """The option the product page selects first: the first variant that has stock."""
+        return next((v for v in self.variants.all() if v.stock > 0), None)
+
+    @property
+    def option_names(self) -> str:
+        """What the options are called, for the picker's heading: "Size" or "Colour / Size"."""
+        keys = sorted({key for v in self.variants.all() for key in v.attributes})
+        return " / ".join(key.capitalize() for key in keys)
+
 
 class ProductImage(models.Model):
     """Ordered product images; the lowest position is the primary image (CAT-2)."""
@@ -188,3 +199,13 @@ class Variant(models.Model):
     def attributes_label(self) -> str:
         """e.g. "Size: M · Colour: Black"."""
         return " · ".join(f"{k.capitalize()}: {v}" for k, v in sorted(self.attributes.items()))
+
+    @property
+    def options_label(self) -> str:
+        """The values only, in the same key order, for an option button: "37" or "Black · M"."""
+        return " · ".join(str(v) for _, v in sorted(self.attributes.items()))
+
+    @property
+    def quantity_max(self) -> int:
+        """Most a customer may add in one go: the stock, capped at 10 (CRT-3)."""
+        return max(0, min(self.stock, 10))
