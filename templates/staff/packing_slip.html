@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% load money %}
+{% block title %}Packing slip {{ order.number }} · Setu{% endblock %}
+{% block content %}
+  {# ADM-2. Printing drops the site header and footer (components.css, section 14). No prices: the slip goes in the parcel. #}
+  <div class="cluster no-print page-head">
+    <a href="{% url 'staff:order_detail' order.number %}">← Back to the order</a>
+    <button class="btn btn--primary btn--sm" type="button" data-print hidden>Print</button>
+  </div>
+
+  <article class="slip" aria-labelledby="h-slip">
+    <header class="slip__head">
+      <div>
+        <p class="brand">{% include "components/logo.svg" %} Setu</p>
+        <h1 id="h-slip">Packing slip</h1>
+      </div>
+      <dl class="summary">
+        <dt>Order</dt><dd><strong>{{ order.number }}</strong></dd>
+        <dt>Placed</dt><dd>{{ order.created_at|date:"j M Y" }}</dd>
+        <dt>Payment</dt><dd>{{ order.get_payment_method_display }}</dd>
+      </dl>
+    </header>
+
+    <div class="slip__parties">
+      <section aria-labelledby="h-ship">
+        <h2 id="h-ship" class="h-label">Deliver to</h2>
+        <address>
+          <strong>{{ order.shipping_address.name }}</strong><br>
+          {{ order.shipping_address.address_line }}<br>
+          {{ order.shipping_address.area }}, {{ order.shipping_address.district }}<br>
+          Phone {{ order.contact_phone }}
+        </address>
+      </section>
+      {% if is_cod %}
+        <section aria-labelledby="h-collect">
+          <h2 id="h-collect" class="h-label">Cash on delivery</h2>
+          <p class="slip__collect" data-cash-to-collect>Cash to collect: {{ order.total_paisa|taka }}</p>
+        </section>
+      {% endif %}
+    </div>
+
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th scope="col">Item</th><th scope="col">SKU</th><th scope="col" class="num">Quantity</th><th scope="col" class="slip__check">Packed</th></tr></thead>
+        <tbody>
+          {% for item in items %}
+            <tr><td>{{ item.product_name }}</td><td>{{ item.sku }}</td><td class="num">{{ item.quantity }}</td><td aria-label="Tick when packed"></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+{% endblock %}

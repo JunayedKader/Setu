@@ -1,0 +1,8 @@
+{# Staff section tabs. `current` is "orders" or "sales". The Django admin holds products, stock (and, for admins, accounts, payments and the action log). #}
+<nav aria-label="Staff">
+  <ul class="subnav">
+    <li><a href="{% url 'staff:order_list' %}"{% if current == "orders" %} aria-current="page"{% endif %}>Orders</a></li>
+    <li><a href="{% url 'staff:sales_report' %}"{% if current == "sales" %} aria-current="page"{% endif %}>Sales report</a></li>
+    <li><a href="{% url 'admin:index' %}">Products and stock (admin)</a></li>
+  </ul>
+</nav>

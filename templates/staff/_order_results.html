@@ -1,0 +1,40 @@
+{% load money %}
+{# The fulfilment table: inside order_list.html, and on its own as the HTMX response to the filters. #}
+<div class="results-bar">
+  <p class="text-muted" role="status" data-result-count>{{ page.paginator.count }} order{{ page.paginator.count|pluralize }}</p>
+  <p class="loading htmx-indicator"><span class="spinner" aria-hidden="true"></span>Updating…</p>
+</div>
+
+{% if orders %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr>
+        <th scope="col">Order</th><th scope="col">Placed</th><th scope="col">Customer</th>
+        <th scope="col">Payment</th><th scope="col">Status</th><th scope="col" class="num">Total</th>
+      </tr></thead>
+      <tbody>
+        {% for order in orders %}
+          <tr>
+            <td class="nowrap"><a href="{% url 'staff:order_detail' order.number %}">{{ order.number }}</a></td>
+            <td class="nowrap">{{ order.created_at|date:"j M Y, H:i" }}</td>
+            <td>{{ order.shipping_address.name }}<div class="text-sm text-muted break-anywhere">{{ order.contact_email }}</div></td>
+            <td class="nowrap">{{ order.get_payment_method_display }}</td>
+            <td><div class="cluster">
+              {% include "components/status_badge.html" with status=order.status label=order.get_status_display %}
+              {% if order.needs_review %}{% include "components/badge.html" with tone="warning" label="Needs review" %}{% endif %}
+            </div></td>
+            <td class="num">{{ order.total_paisa|taka }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div hx-boost="true" hx-target="#results" hx-push-url="true" hx-indicator="#results">
+    {% include "components/pagination.html" with page=page prev_label="Newer" next_label="Older" %}
+  </div>
+{% elif is_filtered %}
+  {% url 'staff:order_list' as list_url %}
+  {% include "components/empty_state.html" with title="No orders match" text="Try another status or search word." action_url=list_url action_label="Show all orders" %}
+{% else %}
+  {% include "components/empty_state.html" with title="No orders yet" text="Orders appear here as soon as customers place them." %}
+{% endif %}

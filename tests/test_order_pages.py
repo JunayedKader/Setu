@@ -1,5 +1,5 @@
 """Customer order pages (ORD-7), self-cancel (ORD-8) by customers and through the signed email
-link (guests), reorder, and the stopgap staff actions in the Order admin."""
+link (guests), reorder, and the staff actions that replaced Phase 7's admin stopgap."""
 
 import re
 
@@ -268,13 +268,12 @@ class TestReorder:
         assert client.get(f"/orders/{order.number}/reorder/").status_code == 405
 
 
-class TestAdminActions:
-    def _act(self, admin_client: Client, action: str, *orders: Order) -> str:
-        response = admin_client.post(
-            "/admin/orders/order/",
-            {"action": action, "_selected_action": [o.pk for o in orders]},
-            follow=True,
-        )
+class TestStaffActions:
+    """Phase 7's stopgap admin actions moved to the fulfilment view in Phase 9 (/staff/orders/);
+    the full set of fulfilment tests is in test_staff_fulfilment.py."""
+
+    def _act(self, admin_client: Client, order: Order, key: str, **data: str) -> str:
+        response = admin_client.post(f"/staff/orders/{order.number}/{key}/", data, follow=True)
         return response.content.decode()
 
     def test_staff_walk_an_order_from_paid_to_refunded(
@@ -286,15 +285,15 @@ class TestAdminActions:
         _pay(order)
 
         with django_capture_on_commit_callbacks(execute=True):
-            for action, status in [
-                ("pack_orders", S.PACKED),
-                ("ship_orders", S.SHIPPED),
-                ("deliver_orders", S.DELIVERED),
-                ("refund_returns", S.REFUNDED),
+            for key, status in [
+                ("pack", S.PACKED),
+                ("ship", S.SHIPPED),
+                ("deliver", S.DELIVERED),
+                ("refund", S.REFUNDED),
             ]:
-                self._act(admin_client, action, order)
+                self._act(admin_client, order, key, **{"refund-reason": "returned"})
                 order.refresh_from_db()
-                assert order.status == status, action
+                assert order.status == status, key
 
         assert Payment.objects.get(order=order).status == "refunded"
         assert order.status_events.last().actor == "admin@example.com"  # type: ignore[union-attr]
@@ -305,18 +304,19 @@ class TestAdminActions:
 
     def test_refused_orders_are_reported_and_left_alone(self, admin_client: Client) -> None:
         paid = f.OrderFactory.create(status=S.PAID)
-        pending = f.OrderFactory.create(status=S.PENDING_PAYMENT)
 
-        page = self._act(admin_client, "ship_orders", paid, pending)
+        page = self._act(admin_client, paid, "ship")
 
-        assert f"Not shipped (not packed): {paid.number}, {pending.number}." in page
+        assert "“Mark shipped” isn&#x27;t possible any more" in page
         paid.refresh_from_db()
         assert paid.status == S.PAID
 
-    def test_cancel_action_works_on_unpaid_and_cod_orders(self, admin_client: Client) -> None:
+    def test_cancel_works_on_unpaid_and_cod_orders(self, admin_client: Client) -> None:
         online = _place()
         cod = _place(method="cod")
 
-        page = self._act(admin_client, "cancel_orders", online, cod)
-
-        assert f"Cancelled (paid ones are being refunded): {online.number}, {cod.number}." in page
+        for order in (online, cod):
+            page = self._act(admin_client, order, "cancel", **{"cancel-reason": "duplicate order"})
+            assert "Cancelled. Stock is back on sale" in page
+            order.refresh_from_db()
+            assert order.status == S.CANCELLED

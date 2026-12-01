@@ -46,6 +46,8 @@ LOCAL_APPS = [
     "apps.orders",
     "apps.payments",
     "apps.notifications",
+    # Staff pages and the staff action log (Phase 9). An interface layer over the apps above.
+    "apps.staff",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 

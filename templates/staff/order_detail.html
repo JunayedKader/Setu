@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% load money %}
+{% block title %}{{ order.number }} · Staff · Setu{% endblock %}
+{% block content %}
+  <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+    <li><a href="{% url 'staff:order_list' %}">Orders</a></li>
+    <li><span aria-current="page">{{ order.number }}</span></li>
+  </ol></nav>
+  <div class="cluster cluster--between page-head">
+    <h1>Order {{ order.number }}</h1>
+    <div class="cluster">
+      {% include "components/status_badge.html" with status=order.status label=order.get_status_display %}
+      <a class="btn btn--sm" href="{% url 'staff:packing_slip' order.number %}">Packing slip</a>
+    </div>
+  </div>
+  <p class="text-muted">Placed {{ order.created_at|date:"j M Y, H:i" }} · {{ order.get_payment_method_display }}{% if order.user_id %} · customer account{% else %} · guest{% endif %}</p>
+
+  {% if order.needs_review %}
+    {# PAY-6 and friends: something needs a person. Money problems are settled outside the app for now. #}
+    <section class="alert alert--warning" aria-labelledby="h-review">
+      <div class="stack-sm">
+        <h2 id="h-review" class="alert__title">Needs review</h2>
+        <p>{{ order.review_reason|default:"No reason recorded." }}</p>
+        <form class="form" method="post" action="{% url 'staff:resolve_review' order.number %}">
+          {% csrf_token %}
+          {{ resolve_form }}
+          <div class="form-actions"><button class="btn" type="submit">Mark resolved</button></div>
+        </form>
+      </div>
+    </section>
+  {% endif %}
+
+  <div class="layout-summary">
+    <div class="stack">
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th scope="col">Item</th><th scope="col" class="num">Quantity</th><th scope="col" class="num">Price</th><th scope="col" class="num">Total</th></tr></thead>
+          <tbody>
+            {% for item in items %}
+              <tr>
+                <td>{{ item.product_name }}<div class="text-sm text-muted">SKU {{ item.sku }}</div></td>
+                <td class="num">{{ item.quantity }}</td>
+                <td class="num">{{ item.unit_price_paisa|taka }}</td>
+                <td class="num">{{ item.line_total_paisa|taka }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <section aria-labelledby="h-history">
+        <h2 id="h-history">Status history</h2>
+        {# ORD-6, with who did it and why (customers see only the steps). #}
+        <ol class="timeline">
+          {% for event in events %}
+            <li><time datetime="{{ event.created_at|date:'c' }}">{{ event.created_at|date:"j M Y, H:i" }}</time>
+              <span><strong>{{ event.get_to_status_display }}</strong>{% if event.reason %} — {{ event.reason }}{% endif %}
+                <span class="text-sm text-muted">by {{ event.actor }}</span></span></li>
+          {% endfor %}
+        </ol>
+      </section>
+
+      <section aria-labelledby="h-notes">
+        <h2 id="h-notes">Notes</h2>
+        {% if notes %}
+          <ul class="notes">
+            {% for note in notes %}
+              <li><span class="text-sm text-muted">{{ note.author }} · <time datetime="{{ note.created_at|date:'c' }}">{{ note.created_at|date:"j M Y, H:i" }}</time></span>
+                <p>{{ note.text }}</p></li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="text-muted">No notes yet.</p>
+        {% endif %}
+        <form class="form" method="post" action="{% url 'staff:add_note' order.number %}">
+          {% csrf_token %}
+          {{ note_form }}
+          <div class="form-actions"><button class="btn" type="submit">Add note</button></div>
+        </form>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card" aria-labelledby="h-actions"><div class="card__body stack">
+        <h2 id="h-actions" class="card__title">Next step</h2>
+        {% for action in actions %}
+          {% with t=action.transition %}
+            {% if action.form %}
+              {# Cancel and refund email the customer and move money: a reason, and a confirmation when JavaScript is on. #}
+              <form class="form" method="post" action="{% url 'staff:order_action' order.number t.key %}"
+                    data-confirm="{{ t.label }} {{ order.number }}? The customer is emailed.">
+                {% csrf_token %}
+                {{ action.form.reason.as_field_group }}
+                <button class="btn btn--danger btn--block" type="submit">{{ t.label }}</button>
+              </form>
+            {% else %}
+              <form method="post" action="{% url 'staff:order_action' order.number t.key %}">
+                {% csrf_token %}
+                <button class="btn btn--primary btn--block" type="submit">{{ t.label }}</button>
+              </form>
+            {% endif %}
+          {% endwith %}
+        {% empty %}
+          <p class="text-muted">Nothing to do: this order is {{ order.get_status_display|lower }}.</p>
+        {% endfor %}
+        {% if order.status == "delivered" and return_window_ends %}
+          <p class="text-sm text-muted">Returns can be refunded until {{ return_window_ends|date:"j M Y, H:i" }}.</p>
+        {% endif %}
+        {% if order.status == "pending_payment" %}
+          <p class="text-sm text-muted">Waiting for the customer to pay online. It expires by itself after 15 minutes.</p>
+        {% endif %}
+      </div></section>
+
+      <div class="card"><div class="card__body">
+        <h2 class="card__title">Total</h2>
+        <dl class="summary">
+          <dt>Subtotal</dt><dd>{{ order.subtotal_paisa|taka }}</dd>
+          <dt>Delivery</dt><dd>{% if order.shipping_paisa %}{{ order.shipping_paisa|taka }}{% else %}Free{% endif %}</dd>
+          <dt class="summary__total">Total</dt><dd class="summary__total">{{ order.total_paisa|taka }}</dd>
+        </dl>
+      </div></div>
+      <div class="card"><div class="card__body">
+        <h2 class="card__title">Deliver to</h2>
+        <address>
+          {{ order.shipping_address.name }}<br>
+          {{ order.shipping_address.address_line }}<br>
+          {{ order.shipping_address.area }}, {{ order.shipping_address.district }}<br>
+          {{ order.contact_phone }}<br>
+          <span class="break-anywhere">{{ order.contact_email }}</span>
+        </address>
+      </div></div>
+    </div>
+  </div>
+{% endblock %}

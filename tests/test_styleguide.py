@@ -50,6 +50,7 @@ class TestContent:
             "navigation",
             "shop",
             "states",
+            "staff",
         ):
             assert f'id="{section}"' in body
 

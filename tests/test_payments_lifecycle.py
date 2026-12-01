@@ -263,27 +263,32 @@ class TestRefund:
         payment.order.refresh_from_db()
         assert payment.order.needs_review
 
-    def test_admin_action_cancels_and_refunds_paid_orders(
+    def test_staff_cancel_refunds_paid_orders(
         self,
         paid: Payment,
         admin_client: Client,
         django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
+        # Phase 9: the admin's "cancel" action moved to the fulfilment view.
         shipped = f.OrderFactory.create(status=Order.Status.SHIPPED)
 
         with django_capture_on_commit_callbacks(execute=True):
             response = admin_client.post(
-                "/admin/orders/order/",
-                {"action": "cancel_orders", "_selected_action": [paid.order_id, shipped.pk]},
+                f"/staff/orders/{paid.order.number}/cancel/",
+                {"cancel-reason": "customer asked"},
+                follow=True,
+            )
+            refused = admin_client.post(
+                f"/staff/orders/{shipped.number}/cancel/",
+                {"cancel-reason": "customer asked"},
                 follow=True,
             )
 
         assert _status(paid) == ("refunded", "cancelled")
         shipped.refresh_from_db()
         assert shipped.status == "shipped"
-        page = response.content.decode()
-        assert f"Cancelled (paid ones are being refunded): {paid.order.number}." in page
-        assert f"Not cancelled (shipped, delivered or already closed): {shipped.number}." in page
+        assert "a paid order is being refunded" in response.content.decode()
+        assert "isn&#x27;t possible any more" in refused.content.decode()
 
 
 class TestReconciliation:

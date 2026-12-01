@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Orders · Staff · Setu{% endblock %}
+{% block content %}
+  <h1>Orders</h1>
+  {% include "staff/_nav.html" with current="orders" %}
+
+  {% if review_count %}
+    <div class="alert alert--warning" role="note">
+      <p>{{ review_count }} order{{ review_count|pluralize:" needs,s need" }} review.
+        <a href="?needs_review=on">Show {{ review_count|pluralize:"it,them" }}</a></p>
+    </div>
+  {% endif %}
+
+  {# ADM-2 filters. Plain GET without JavaScript; with HTMX only #results is swapped and the URL updated. #}
+  {% url 'staff:order_list' as list_url %}
+  <form class="filters filters--bar" method="get" action="{{ list_url }}" role="search" aria-label="Find orders"
+        hx-get="{{ list_url }}" hx-target="#results" hx-push-url="true" hx-sync="this:replace"
+        hx-trigger="submit, change, input changed delay:400ms from:#id_q" hx-indicator="#results">
+    {{ form.q.as_field_group }}
+    {{ form.status.as_field_group }}
+    {{ form.payment_method.as_field_group }}
+    {{ form.needs_review.as_field_group }}
+    <div class="form-actions">
+      <button class="btn btn--primary" type="submit">Apply</button>
+      {% if is_filtered %}<a href="{{ list_url }}">Clear filters</a>{% endif %}
+    </div>
+  </form>
+
+  <section id="results" class="is-loading-region" aria-label="Orders">
+    {% include "staff/_order_results.html" %}
+  </section>
+{% endblock %}

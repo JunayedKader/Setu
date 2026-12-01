@@ -25,6 +25,9 @@
       <nav class="site-nav" aria-label="Main">
         <a href="{% url 'catalog:product_list' %}"{% if section == "catalog" %} aria-current="page"{% endif %}>Products</a>
         <a href="{% url 'cart:detail' %}"{% if section == "cart" %} aria-current="page"{% endif %}>Cart</a>
+        {% if user.is_staff %}
+          <a href="{% url 'staff:order_list' %}"{% if section == "staff" %} aria-current="page"{% endif %}>Staff</a>
+        {% endif %}
         {% if user.is_authenticated %}
           <a href="{% url 'accounts:account' %}"{% if section == "accounts" or section == "order_pages" %} aria-current="page"{% endif %}>Account</a>
           <form class="inline-form" method="post" action="{% url 'accounts:logout' %}">

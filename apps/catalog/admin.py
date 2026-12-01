@@ -13,10 +13,11 @@ from django.utils.html import format_html
 
 from apps.catalog import services
 from apps.catalog.models import Category, Product, ProductImage, Variant
+from config.admin import LoggedModelAdmin
 
 
 @admin.register(Category)
-class CategoryAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
+class CategoryAdmin(LoggedModelAdmin):
     list_display = ("name", "slug", "parent")
     list_filter = ("parent",)
     search_fields = ("name", "slug")
@@ -50,7 +51,7 @@ class ProductImageInline(admin.TabularInline):  # type: ignore[type-arg]
 
 
 @admin.register(Variant)
-class VariantAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
+class VariantAdmin(LoggedModelAdmin):
     """Mainly a search target for the stock-adjustment form (autocomplete by SKU or product)."""
 
     list_display = ("sku", "product", "price_paisa", "stock")
@@ -60,7 +61,7 @@ class VariantAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
 
 
 @admin.register(Product)
-class ProductAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
+class ProductAdmin(LoggedModelAdmin):
     list_display = ("name", "category", "is_active", "created_at")
     list_filter = ("is_active", "category")
     search_fields = ("name", "slug", "variants__sku")

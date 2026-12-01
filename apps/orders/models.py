@@ -104,3 +104,18 @@ class OrderStatusEvent(models.Model):
 
     def __str__(self) -> str:
         return f"{self.order_id}: {self.from_status or '-'} -> {self.to_status}"
+
+
+class OrderNote(models.Model):
+    """An internal staff note on an order (ADM-2). Append-only; never shown to the customer."""
+
+    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="notes")
+    author = models.CharField(max_length=254)  # staff email
+    text = models.TextField(max_length=1000)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering: ClassVar = ["created_at", "pk"]
+
+    def __str__(self) -> str:
+        return f"{self.order_id}: note by {self.author}"

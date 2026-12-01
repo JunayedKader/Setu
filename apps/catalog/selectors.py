@@ -137,6 +137,20 @@ def category_by_slug(slug: str) -> Category | None:
     return Category.objects.select_related("parent").filter(slug=slug).first()
 
 
+@dataclass(frozen=True)
+class ProductRef:
+    id: int
+    name: str
+
+
+def products_for_variants(variant_ids: Iterable[int]) -> dict[int, ProductRef]:
+    """Variant ID → its product (ID and current name), active or not. For the sales report."""
+    rows = Variant.objects.filter(pk__in=list(variant_ids)).values_list(
+        "pk", "product_id", "product__name"
+    )
+    return {pk: ProductRef(id=product_id, name=name) for pk, product_id, name in rows}
+
+
 def variant_snapshots(variant_ids: Iterable[int]) -> dict[int, VariantSnapshot]:
     """Snapshots keyed by variant ID. Unknown IDs are simply missing from the result."""
     variants = Variant.objects.filter(pk__in=list(variant_ids)).select_related("product")

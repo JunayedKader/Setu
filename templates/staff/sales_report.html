@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% load money %}
+{% block title %}Sales report · Staff · Setu{% endblock %}
+{% block content %}
+  <h1>Sales report</h1>
+  {% include "staff/_nav.html" with current="sales" %}
+
+  <form class="filters filters--bar" method="get" action="{% url 'staff:sales_report' %}" aria-label="Date range">
+    {{ form.start.as_field_group }}
+    {{ form.end.as_field_group }}
+    <div class="form-actions"><button class="btn btn--primary" type="submit">Show</button></div>
+  </form>
+
+  {% if report %}
+    {# ADM-3. Owner decision: orders placed in the range (Asia/Dhaka dates) that are paid, confirmed, packed, shipped or delivered. #}
+    <p class="text-muted">{{ report.start|date:"j M Y" }} to {{ report.end|date:"j M Y" }}. Counts orders that are paid (or COD confirmed) and not cancelled, refunded or expired, by the day they were placed.</p>
+    <div class="stat-row">
+      <div class="card"><dl class="card__body stat"><dt>Orders</dt><dd data-order-count>{{ report.order_count }}</dd></dl></div>
+      <div class="card"><dl class="card__body stat"><dt>Revenue (incl. delivery)</dt><dd data-revenue>{{ report.revenue_paisa|taka }}</dd></dl></div>
+    </div>
+
+    <div class="layout-summary">
+      <section aria-labelledby="h-days">
+        <h2 id="h-days">By day</h2>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th scope="col">Day</th><th scope="col" class="num">Orders</th><th scope="col" class="num">Revenue</th></tr></thead>
+            <tbody>
+              {% for day in report.days %}
+                <tr><td class="nowrap">{{ day.day|date:"D j M Y" }}</td><td class="num">{{ day.orders }}</td><td class="num">{{ day.revenue_paisa|taka }}</td></tr>
+              {% endfor %}
+            </tbody>
+            <tfoot><tr><th scope="row">Total</th><td class="num">{{ report.order_count }}</td><td class="num">{{ report.revenue_paisa|taka }}</td></tr></tfoot>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-top">
+        <h2 id="h-top">Top products</h2>
+        {% if report.top_products %}
+          <div class="table-wrap">
+            <table class="table" data-top-products>
+              <thead><tr><th scope="col">Product</th><th scope="col" class="num">Units</th><th scope="col" class="num">Sales</th></tr></thead>
+              <tbody>
+                {% for product in report.top_products %}
+                  <tr><td>{{ product.name }}</td><td class="num">{{ product.units }}</td><td class="num">{{ product.sales_paisa|taka }}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <p class="text-sm text-muted">By units sold. Sales are the item prices only, without delivery.</p>
+        {% else %}
+          {% include "components/empty_state.html" with title="No sales in these dates" text="Pick a wider date range." %}
+        {% endif %}
+      </section>
+    </div>
+  {% endif %}
+{% endblock %}
