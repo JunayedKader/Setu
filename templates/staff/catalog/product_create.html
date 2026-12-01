@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}New product · Staff · Setu{% endblock %}
+{% block content %}
+  <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+    <li><a href="{% url 'staff:product_list' %}">Products</a></li>
+    <li><span aria-current="page">New product</span></li>
+  </ol></nav>
+  <h1>New product</h1>
+  <p class="text-muted">After saving, add the product's variants (price and stock) and photos.</p>
+
+  <form class="form page-medium" method="post" action="{% url 'staff:product_create' %}">
+    {% csrf_token %}
+    {{ form }}
+    <div class="form-actions">
+      <button class="btn btn--primary" type="submit">Add product</button>
+      <a href="{% url 'staff:product_list' %}">Cancel</a>
+    </div>
+  </form>
+{% endblock %}

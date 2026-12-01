@@ -122,3 +122,51 @@ def test_search_vector_is_not_editable(staff_client: Client) -> None:
     body = staff_client.get(f"/admin/catalog/product/{product.pk}/change/").content.decode()
     assert "search_vector" not in body
     assert Product.objects.filter(pk=product.pk).exists()
+
+
+def test_admin_refuses_a_gif_photo(staff_client: Client) -> None:
+    # ADM-5's upload rules (JPEG, PNG or WebP, at most 5 MB) hold in the admin too.
+    buffer = BytesIO()
+    Image.new("RGB", (20, 20), "red").save(buffer, "GIF")
+    gif = SimpleUploadedFile("anim.gif", buffer.getvalue(), content_type="image/gif")
+    category = f.CategoryFactory.create()
+
+    response = staff_client.post(
+        "/admin/catalog/product/add/", _product_form(category, **{"images-0-image": gif})
+    )
+
+    assert response.status_code == 200
+    assert "Upload a JPEG, PNG or WebP photo." in response.content.decode()
+    assert not Product.objects.filter(slug="admin-phone").exists()
+
+
+def test_admin_replacing_a_photo_removes_the_old_files(
+    staff_client: Client, django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks
+) -> None:
+    from django.core.files.storage import default_storage
+
+    from apps.catalog import services
+
+    image = f.ProductImageFactory.create(product__slug="admin-phone", product__name="Admin Phone")
+    services.generate_thumbnail(image_id=image.pk)
+    image.refresh_from_db()
+    old = [image.image.name, image.thumbnail.name]
+    product = image.product
+    data = _product_form(
+        product.category,
+        **{
+            "images-INITIAL_FORMS": "1",
+            "images-0-id": image.pk,
+            "images-0-product": product.pk,
+            "images-0-image": _jpeg(),
+        },
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = staff_client.post(f"/admin/catalog/product/{product.pk}/change/", data)
+
+    assert response.status_code == 302, response.content.decode()[:2000]
+    image.refresh_from_db()
+    assert image.image.name not in old
+    assert image.thumbnail and image.thumbnail.name not in old  # rebuilt for the new file
+    assert not any(default_storage.exists(str(name)) for name in old)

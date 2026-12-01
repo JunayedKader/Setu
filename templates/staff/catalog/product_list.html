@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Products · Staff · Setu{% endblock %}
+{% block content %}
+  <div class="cluster cluster--between page-head">
+    <h1>Products</h1>
+    <a class="btn btn--primary" href="{% url 'staff:product_create' %}">Add product</a>
+  </div>
+  {% include "staff/_nav.html" with current="products" %}
+
+  {# ADM-5 filters. Plain GET without JavaScript; with HTMX only #results is swapped and the URL updated. #}
+  {% url 'staff:product_list' as list_url %}
+  <form class="filters filters--bar" method="get" action="{{ list_url }}" role="search" aria-label="Find products"
+        hx-get="{{ list_url }}" hx-target="#results" hx-push-url="true" hx-sync="this:replace"
+        hx-trigger="submit, change, input changed delay:400ms from:#id_q" hx-indicator="#results">
+    {{ form.q.as_field_group }}
+    {{ form.category.as_field_group }}
+    {{ form.status.as_field_group }}
+    <div class="form-actions">
+      <button class="btn btn--primary" type="submit">Apply</button>
+      {% if is_filtered %}<a href="{{ list_url }}">Clear filters</a>{% endif %}
+    </div>
+  </form>
+
+  <section id="results" class="is-loading-region" aria-label="Products">
+    {% include "staff/catalog/_product_results.html" %}
+  </section>
+{% endblock %}

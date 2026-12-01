@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{% if category %}{{ category.name }}{% else %}New category{% endif %} · Staff · Setu{% endblock %}
+{% block content %}
+  <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+    <li><a href="{% url 'staff:category_list' %}">Categories</a></li>
+    <li><span aria-current="page">{% if category %}{{ category.name }}{% else %}New category{% endif %}</span></li>
+  </ol></nav>
+  <h1>{% if category %}Edit category{% else %}New category{% endif %}</h1>
+
+  <div class="page-narrow stack">
+    <form class="form" method="post" action="{% if category %}{% url 'staff:category_edit' category.pk %}{% else %}{% url 'staff:category_create' %}{% endif %}">
+      {% csrf_token %}
+      {{ form }}
+      <div class="form-actions">
+        <button class="btn btn--primary" type="submit">{% if category %}Save{% else %}Add category{% endif %}</button>
+        <a href="{% url 'staff:category_list' %}">Cancel</a>
+      </div>
+    </form>
+
+    {% if category %}
+      <section class="card" aria-labelledby="h-delete">
+        <div class="card__body stack-sm">
+          <h2 id="h-delete" class="card__title">Delete</h2>
+          {% if category.product_count or category.child_count %}
+            <p class="text-muted">This category can't be deleted: it has {{ category.product_count }} product{{ category.product_count|pluralize }} and {{ category.child_count }} subcategor{{ category.child_count|pluralize:"y,ies" }}. Move them to another category first.</p>
+          {% else %}
+            <p class="text-muted">The category is empty, so it can be deleted. This can't be undone.</p>
+            <form method="post" action="{% url 'staff:category_delete' category.pk %}">
+              {% csrf_token %}
+              <button class="btn btn--danger" type="submit">Delete category</button>
+            </form>
+          {% endif %}
+        </div>
+      </section>
+    {% endif %}
+  </div>
+{% endblock %}

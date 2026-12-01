@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}{{ variant.sku }} · Staff · Setu{% endblock %}
+{% block content %}
+  <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+    <li><a href="{% url 'staff:product_list' %}">Products</a></li>
+    <li><a href="{% url 'staff:product_detail' product.pk %}">{{ product.name }}</a></li>
+    <li><span aria-current="page">{{ variant.sku }}</span></li>
+  </ol></nav>
+  <div class="cluster cluster--between page-head">
+    <h1>Variant {{ variant.sku }}</h1>
+    {% if variant.is_active %}{% include "components/badge.html" with tone="success" label="Active" %}{% else %}{% include "components/badge.html" with tone="neutral" label="Inactive" %}{% endif %}
+  </div>
+  {% if not variant.is_active %}
+    <div class="alert alert--info" role="note"><p>Inactive: customers can't see or order this variant.</p></div>
+  {% endif %}
+
+  <div class="layout-summary">
+    <div class="stack">
+      {# ---------------------------------------------------------------- stock (INV-4) #}
+      <section class="card" aria-labelledby="h-stock">
+        <div class="card__body stack">
+          <h2 id="h-stock" class="card__title">Stock</h2>
+          <dl class="summary"><dt>Available now</dt><dd data-stock>{{ variant.stock }}</dd></dl>
+          <form class="form" method="post" action="{% url 'staff:variant_stock' variant.pk %}">
+            {% csrf_token %}
+            {{ stock_form }}
+            <div class="form-actions"><button class="btn btn--primary" type="submit">Adjust stock</button></div>
+          </form>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-adjustments">
+        <h2 id="h-adjustments">Recent stock changes</h2>
+        {% if adjustments %}
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th scope="col">When</th><th scope="col" class="num">Change</th><th scope="col">Reason</th><th scope="col">By</th></tr></thead>
+              <tbody>
+                {% for adjustment in adjustments %}
+                  <tr>
+                    <td class="nowrap"><time datetime="{{ adjustment.created_at|date:'c' }}">{{ adjustment.created_at|date:"j M Y, H:i" }}</time></td>
+                    <td class="num">{% if adjustment.delta > 0 %}+{% endif %}{{ adjustment.delta }}</td>
+                    <td>{{ adjustment.reason }}</td>
+                    <td class="text-sm text-muted break-anywhere">{{ adjustment.actor }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="text-muted">No stock changes yet.</p>
+        {% endif %}
+      </section>
+    </div>
+
+    {# ---------------------------------------------------------------- details #}
+    <aside class="card" aria-labelledby="h-details">
+      <div class="card__body stack">
+        <h2 id="h-details" class="card__title">Details</h2>
+        <form class="form" method="post" action="{% url 'staff:variant_detail' variant.pk %}">
+          {% csrf_token %}
+          {{ form }}
+          {% if other_attributes %}
+            <p class="field__help">Other options, kept as they are: {% for key, value in other_attributes.items %}{{ key|capfirst }}: {{ value }}{% if not forloop.last %} · {% endif %}{% endfor %}</p>
+          {% endif %}
+          <div class="form-actions"><button class="btn btn--primary" type="submit">Save</button></div>
+        </form>
+        <form method="post" action="{% url 'staff:variant_active' variant.pk variant.is_active|yesno:'deactivate,activate' %}">
+          {% csrf_token %}
+          {% if variant.is_active %}
+            <button class="btn btn--danger" type="submit">Deactivate variant</button>
+            <p class="field__help">Hides it from customers and removes it from their carts. Nothing is deleted; you can reactivate it.</p>
+          {% else %}
+            <button class="btn" type="submit">Reactivate variant</button>
+          {% endif %}
+        </form>
+      </div>
+    </aside>
+  </div>
+{% endblock %}

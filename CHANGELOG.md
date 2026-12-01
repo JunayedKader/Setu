@@ -5,6 +5,44 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 10 — Staff catalog management
+
+#### Added
+- ADM-5 catalog management at `/staff/catalog/` for Staff and Admin, built with the Phase 8 components:
+  - Categories: list as a tree with product and subcategory counts; create and edit (the CAT-1 two-level rule
+    holds; only top-level categories are offered as parents); delete only an empty category.
+  - Products: list with search (name, slug or SKU) and filters (category including its subcategories, active or
+    inactive), HTMX like the order list. Create and edit name, slug (made from the name if empty), description,
+    category and the active flag. Deactivate and reactivate.
+  - Variants: add and edit SKU, size, colour, price and compare-at price. Prices are typed in taka. Other stored
+    attributes are kept. Deactivate and reactivate.
+  - Stock: an adjustment with an amount (+20 / -3) and a required reason, and the variant's recent adjustments.
+    There is no field for typing a new stock number (INV-4).
+  - Photos: upload with alt text, replace, delete, move up or down (HTMX swaps the photo list). The first photo is
+    the primary one.
+- Every change goes through `catalog.services` or `inventory.services` and is written to the staff action log in
+  the same transaction, with old and new values for edits (`apps/staff/catalog_services.py`).
+- `Variant.is_active` (migration `catalog.0003_variant_is_active`). An inactive variant is hidden from customers,
+  can't be added to a cart or ordered, and the cart check removes it ("no longer available").
+- Photo checks (website and admin): JPEG, PNG or WebP by content, at most 5 MB and 40 million pixels.
+- `catalog.tasks.delete_files`: a replaced or deleted photo's original and thumbnail are removed from storage
+  after commit.
+- "Products" and "Categories" tabs in the staff navigation.
+- Tests: the ADM-5 done-when from start to finish, inactive variants everywhere customers look, every page and
+  refusal, file cleanup (including no cleanup on rollback), and a role × page matrix for every new URL. 189 new
+  tests (1153 total).
+
+#### Changed
+- Customers no longer see a product with no active variant (or no variants at all): it's left out of the list
+  and its page is a 404.
+- A compare-at price must be higher than the price (`Variant.clean()`, so the admin checks it too).
+- New photos go after the existing ones unless a position is given. Stored photo names get the extension of
+  their real format.
+- The admin shows `is_active` on variants. Replacing a photo in the admin removes the old files and clears the
+  old thumbnail.
+- The thumbnail task stores its result only if the photo still has the file it read.
+- Old Phases 10–19 are renumbered 11–20 in code comments.
+
 ### Phase 9 — Staff operations
 
 #### Added

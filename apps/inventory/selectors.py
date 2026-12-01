@@ -5,7 +5,7 @@ Other apps read through these functions; they never touch this app's models dire
 
 from datetime import datetime
 
-from apps.inventory.models import StockReservation
+from apps.inventory.models import StockAdjustment, StockReservation
 
 
 def expired_order_ids(now: datetime) -> list[int]:
@@ -26,3 +26,13 @@ def reservation_expired(*, order_id: int, now: datetime) -> bool:
     return StockReservation.objects.filter(
         order_id=order_id, status=StockReservation.Status.ACTIVE, expires_at__lte=now
     ).exists()
+
+
+ADJUSTMENTS_SHOWN = 20
+
+
+def recent_adjustments(variant_id: int, limit: int = ADJUSTMENTS_SHOWN) -> list[StockAdjustment]:
+    """INV-4: the latest stock adjustments of one variant, newest first (for the staff pages)."""
+    return list(
+        StockAdjustment.objects.filter(variant_id=variant_id).order_by("-created_at", "-pk")[:limit]
+    )

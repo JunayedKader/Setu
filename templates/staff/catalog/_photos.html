@@ -1,0 +1,33 @@
+{# The product's photos in order; the first is the primary photo (CAT-2). On the product page, and on its own as the HTMX response to a move. #}
+<div id="photos">
+  {% if images %}
+    <ol class="photo-list" aria-label="Photos in order">
+      {% for image in images %}
+        <li data-image="{{ image.pk }}">
+          <img class="thumb" src="{{ image.display_url }}" alt="" width="56" height="56" loading="lazy">
+          <div class="photo-list__text">
+            <p>{{ image.alt_text|default:"(no alt text)" }}</p>
+            <p class="text-sm text-muted">{% if forloop.first %}Primary photo{% else %}Photo {{ forloop.counter }}{% endif %}{% if not image.thumbnail %} · thumbnail being made{% endif %}</p>
+          </div>
+          <div class="cluster">
+            {% if not forloop.first %}
+              <form class="inline-form" method="post" action="{% url 'staff:image_move' image.pk 'up' %}"
+                    hx-post="{% url 'staff:image_move' image.pk 'up' %}" hx-target="#photos" hx-swap="outerHTML" hx-disabled-elt="find button">
+                {% csrf_token %}<button class="btn btn--sm" type="submit">Move up<span class="visually-hidden"> photo {{ forloop.counter }}</span></button>
+              </form>
+            {% endif %}
+            {% if not forloop.last %}
+              <form class="inline-form" method="post" action="{% url 'staff:image_move' image.pk 'down' %}"
+                    hx-post="{% url 'staff:image_move' image.pk 'down' %}" hx-target="#photos" hx-swap="outerHTML" hx-disabled-elt="find button">
+                {% csrf_token %}<button class="btn btn--sm" type="submit">Move down<span class="visually-hidden"> photo {{ forloop.counter }}</span></button>
+              </form>
+            {% endif %}
+            <a class="btn btn--sm" href="{% url 'staff:image_detail' image.pk %}">Edit<span class="visually-hidden"> photo {{ forloop.counter }}</span></a>
+          </div>
+        </li>
+      {% endfor %}
+    </ol>
+  {% else %}
+    <p class="text-muted">No photos yet. Customers see a “No photo yet” tile.</p>
+  {% endif %}
+</div>

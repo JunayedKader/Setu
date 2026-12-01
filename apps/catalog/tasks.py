@@ -10,3 +10,14 @@ def generate_thumbnail(image_id: int) -> bool:
     from apps.catalog import services
 
     return services.generate_thumbnail(image_id=image_id)
+
+
+@shared_task(autoretry_for=(OSError,), retry_backoff=True, retry_backoff_max=300, max_retries=5)
+def delete_files(names: list[str]) -> int:
+    """ADM-5: remove a replaced or deleted photo's files from object storage. Queued after
+    commit. Deleting a file that's already gone is a no-op in S3, so retries are safe."""
+    from django.core.files.storage import default_storage
+
+    for name in names:
+        default_storage.delete(name)
+    return len(names)

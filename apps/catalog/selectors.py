@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from django.contrib.postgres.search import SearchQuery, SearchRank
-from django.db.models import Exists, F, Min, OuterRef, Prefetch, Q, QuerySet
+from django.db.models import Count, Exists, F, Min, OuterRef, Prefetch, Q, QuerySet
 
 from apps.catalog.models import Category, Product, ProductImage, Variant
 
@@ -36,7 +36,7 @@ class VariantSnapshot:
     product_slug: str
     price_paisa: int
     stock: int
-    is_available: bool  # product is active
+    is_available: bool  # product and variant are both active (ADM-5)
     variant_label: str = ""  # "Size: M · Colour: Black"; "" for a product with one plain variant
 
 
@@ -53,20 +53,30 @@ class ProductFilters:
 
 
 def _with_display_data(products: QuerySet[Product]) -> QuerySet[Product]:
-    """Everything the list and detail templates read, loaded up front."""
+    """Everything the list and detail templates read, loaded up front. Only active variants:
+    an inactive one is hidden from customers (ADM-5), so `product.variants.all` and
+    `Product.in_stock` never see it."""
     return (
         products.select_related("category", "category__parent")
         .prefetch_related(
-            Prefetch("variants", queryset=Variant.objects.order_by("sku")),
+            Prefetch("variants", queryset=Variant.objects.filter(is_active=True).order_by("sku")),
             Prefetch("images", queryset=ProductImage.objects.order_by("position", "pk")),
         )
         .defer("search_vector")  # never displayed; can be large
     )
 
 
+def _for_sale() -> QuerySet[Product]:
+    """Active products with at least one active variant. A product whose variants are all
+    inactive (or that has none) can't be bought, so customers don't see it (owner decision,
+    Phase 10): it's missing from the list and its page is a 404, like an inactive product."""
+    has_active_variant = Variant.objects.filter(product=OuterRef("pk"), is_active=True)
+    return Product.objects.filter(Exists(has_active_variant), is_active=True)
+
+
 def active_products() -> QuerySet[Product]:
     """Products customers may see, newest first, with variants and images prefetched."""
-    return _with_display_data(Product.objects.filter(is_active=True)).order_by("-created_at", "pk")
+    return _with_display_data(_for_sale()).order_by("-created_at", "pk")
 
 
 def product_for_customer(slug: str) -> Product | None:
@@ -84,8 +94,8 @@ def product_list(filters: ProductFilters) -> QuerySet[Product]:
     - Search: Postgres full-text on name (weighted higher) and description, ranked when the
       sort is "relevance" (the default whenever there is a query).
     """
-    products = Product.objects.filter(is_active=True).annotate(
-        min_price_paisa=Min("variants__price_paisa")
+    products = _for_sale().annotate(
+        min_price_paisa=Min("variants__price_paisa", filter=Q(variants__is_active=True))
     )
 
     if filters.category_slug:
@@ -102,7 +112,7 @@ def product_list(filters: ProductFilters) -> QuerySet[Product]:
     if filters.in_stock:
         variant_q &= Q(stock__gt=0)
     if variant_q:
-        matching = Variant.objects.filter(variant_q, product=OuterRef("pk"))
+        matching = Variant.objects.filter(variant_q, product=OuterRef("pk"), is_active=True)
         products = products.filter(Exists(matching))
 
     query = filters.query.strip()
@@ -162,8 +172,136 @@ def variant_snapshots(variant_ids: Iterable[int]) -> dict[int, VariantSnapshot]:
             product_slug=v.product.slug,
             price_paisa=v.price_paisa,
             stock=v.stock,
-            is_available=v.product.is_active,
+            is_available=v.product.is_active and v.is_active,
             variant_label=v.attributes_label,
         )
         for v in variants
     }
+
+
+# --------------------------------------------------------------------------- staff (ADM-5)
+# The staff pages see everything, active or not. Customers never reach these queries.
+
+StaffStatus = Literal["", "active", "inactive"]
+
+
+@dataclass(frozen=True)
+class StaffProductFilters:
+    query: str = ""  # name, slug or a variant's SKU (contains, any case)
+    category_id: int | None = None  # a top-level category includes its subcategories
+    status: StaffStatus = ""
+
+
+def staff_products(filters: StaffProductFilters) -> QuerySet[Product]:
+    """The staff product list, newest first, with counts for the table. A fixed number of
+    queries per page: the counts are annotations and only the images are prefetched."""
+    products = Product.objects.all()
+    query = filters.query.strip()
+    if query:
+        sku_match = Variant.objects.filter(product=OuterRef("pk"), sku__icontains=query)
+        products = products.filter(
+            Q(name__icontains=query) | Q(slug__icontains=query) | Exists(sku_match)
+        )
+    if filters.category_id is not None:
+        products = products.filter(
+            Q(category_id=filters.category_id) | Q(category__parent_id=filters.category_id)
+        )
+    if filters.status == "active":
+        products = products.filter(is_active=True)
+    elif filters.status == "inactive":
+        products = products.filter(is_active=False)
+    return (
+        products.select_related("category", "category__parent")
+        .annotate(
+            variant_count=Count("variants", distinct=True),
+            active_variant_count=Count(
+                "variants", filter=Q(variants__is_active=True), distinct=True
+            ),
+        )
+        .prefetch_related(
+            Prefetch("images", queryset=ProductImage.objects.order_by("position", "pk"))
+        )
+        .defer("search_vector")
+        .order_by("-created_at", "-pk")
+    )
+
+
+def staff_product(product_id: int) -> Product | None:
+    """One product with ALL its variants (active or not) and its photos."""
+    return (
+        Product.objects.select_related("category", "category__parent")
+        .prefetch_related(
+            Prefetch("variants", queryset=Variant.objects.order_by("sku")),
+            Prefetch("images", queryset=ProductImage.objects.order_by("position", "pk")),
+        )
+        .defer("search_vector")
+        .filter(pk=product_id)
+        .first()
+    )
+
+
+def staff_variant(variant_id: int) -> Variant | None:
+    return (
+        Variant.objects.select_related("product")
+        .defer("product__search_vector")
+        .filter(pk=variant_id)
+        .first()
+    )
+
+
+def staff_image(image_id: int) -> ProductImage | None:
+    return (
+        ProductImage.objects.select_related("product")
+        .defer("product__search_vector")
+        .filter(pk=image_id)
+        .first()
+    )
+
+
+def product_images(product_id: int) -> list[ProductImage]:
+    return list(ProductImage.objects.filter(product_id=product_id).order_by("position", "pk"))
+
+
+def staff_categories() -> list[Category]:
+    """Every category as a tree in reading order (each parent, then its children), with the
+    number of products and subcategories (a category can be deleted only when both are 0)."""
+    rows = list(
+        Category.objects.select_related("parent").annotate(
+            product_count=Count("products", distinct=True),
+            child_count=Count("children", distinct=True),
+        )
+    )
+    children: dict[int, list[Category]] = {}
+    for row in rows:
+        if row.parent_id is not None:
+            children.setdefault(row.parent_id, []).append(row)
+    ordered: list[Category] = []
+    for row in sorted((r for r in rows if r.parent_id is None), key=lambda r: r.name.lower()):
+        ordered.append(row)
+        ordered.extend(sorted(children.get(row.pk, []), key=lambda r: r.name.lower()))
+    return ordered
+
+
+def staff_category(category_id: int) -> Category | None:
+    return (
+        Category.objects.select_related("parent")
+        .annotate(
+            product_count=Count("products", distinct=True),
+            child_count=Count("children", distinct=True),
+        )
+        .filter(pk=category_id)
+        .first()
+    )
+
+
+def category_choices() -> list[tuple[int, str]]:
+    """Every category for a product's category menu, as "Parent → Child", in tree order."""
+    return [(c.pk, str(c)) for c in staff_categories()]
+
+
+def parent_choices(*, exclude_id: int | None = None) -> list[tuple[int, str]]:
+    """Top-level categories that can be a parent (CAT-1), never the category itself."""
+    parents = Category.objects.filter(parent__isnull=True).order_by("name")
+    if exclude_id is not None:
+        parents = parents.exclude(pk=exclude_id)
+    return [(c.pk, c.name) for c in parents]

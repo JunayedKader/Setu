@@ -137,6 +137,10 @@ class Variant(models.Model):
     price_paisa = models.PositiveBigIntegerField()
     compare_at_price_paisa = models.PositiveBigIntegerField(null=True, blank=True)
     stock = models.PositiveIntegerField(default=0)
+    # ADM-5: variants are deactivated, never deleted. An inactive variant is hidden from customers
+    # and can't be added to a cart or ordered, like an inactive product. db_default keeps rows
+    # inserted by code that doesn't know the column (expand step) valid.
+    is_active = models.BooleanField(default=True, db_default=True)
 
     class Meta:
         ordering: ClassVar = ["sku"]
@@ -148,6 +152,18 @@ class Variant(models.Model):
 
     def __str__(self) -> str:
         return self.sku
+
+    def clean(self) -> None:
+        """A compare-at price is the "was" price shown struck through, so it must be higher than
+        the price (owner decision, Phase 10). Runs in catalog.services and the admin's forms."""
+        if (
+            self.compare_at_price_paisa is not None
+            and self.price_paisa is not None
+            and self.compare_at_price_paisa <= self.price_paisa
+        ):
+            raise ValidationError(
+                {"compare_at_price_paisa": "The compare-at price must be higher than the price."}
+            )
 
     @property
     def availability(self) -> "Variant.Availability":

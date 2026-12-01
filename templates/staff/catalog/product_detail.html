@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% load money %}
+{% block title %}{{ product.name }} · Staff · Setu{% endblock %}
+{% block content %}
+  <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+    <li><a href="{% url 'staff:product_list' %}">Products</a></li>
+    <li><span aria-current="page">{{ product.name }}</span></li>
+  </ol></nav>
+  <div class="cluster cluster--between page-head">
+    <h1>{{ product.name }}</h1>
+    <div class="cluster">
+      {% if product.is_active %}{% include "components/badge.html" with tone="success" label="Active" %}{% else %}{% include "components/badge.html" with tone="neutral" label="Inactive" %}{% endif %}
+      {% if product.is_active %}<a class="btn btn--sm" href="{% url 'catalog:product_detail' product.slug %}">View in shop</a>{% endif %}
+    </div>
+  </div>
+
+  {% if not product.is_active %}
+    <div class="alert alert--info" role="note"><p>Inactive: customers can't see or order this product. Order history keeps its own copy.</p></div>
+  {% elif not variants %}
+    <div class="alert alert--warning" role="note"><p>Customers don't see this product yet: add a variant first.</p></div>
+  {% endif %}
+
+  <div class="layout-summary">
+    <div class="stack">
+      {# ---------------------------------------------------------------- variants #}
+      <section aria-labelledby="h-variants">
+        <div class="section-head">
+          <h2 id="h-variants">Variants</h2>
+          <a class="btn btn--sm btn--primary" href="{% url 'staff:variant_create' product.pk %}">Add variant</a>
+        </div>
+        {% if variants %}
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr>
+                <th scope="col">SKU</th><th scope="col">Options</th><th scope="col" class="num">Price</th>
+                <th scope="col" class="num">Stock</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Actions</span></th>
+              </tr></thead>
+              <tbody>
+                {% for variant in variants %}
+                  <tr data-variant="{{ variant.sku }}">
+                    <td class="nowrap"><a href="{% url 'staff:variant_detail' variant.pk %}">{{ variant.sku }}</a></td>
+                    <td>{{ variant.attributes_label|default:"—" }}</td>
+                    <td class="num">{{ variant.price_paisa|taka }}{% if variant.is_on_sale %}<div class="text-sm text-muted">was <s>{{ variant.compare_at_price_paisa|taka }}</s></div>{% endif %}</td>
+                    <td class="num" data-stock>{{ variant.stock }}</td>
+                    <td>{% if variant.is_active %}{% include "components/badge.html" with tone="success" label="Active" %}{% else %}{% include "components/badge.html" with tone="neutral" label="Inactive" %}{% endif %}</td>
+                    <td class="nowrap">
+                      <a class="btn btn--sm" href="{% url 'staff:variant_detail' variant.pk %}">Edit or adjust stock</a>
+                      <form class="inline-form" method="post" action="{% url 'staff:variant_active' variant.pk variant.is_active|yesno:'deactivate,activate' %}">
+                        {% csrf_token %}<input type="hidden" name="next" value="product">
+                        <button class="btn btn--sm btn--link" type="submit">{{ variant.is_active|yesno:"Deactivate,Reactivate" }}<span class="visually-hidden"> {{ variant.sku }}</span></button>
+                      </form>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          {% url 'staff:variant_create' product.pk as variant_url %}
+          {% include "components/empty_state.html" with title="No variants yet" text="A variant is what customers buy: its SKU, options, price and stock." action_url=variant_url action_label="Add variant" %}
+        {% endif %}
+      </section>
+
+      {# ---------------------------------------------------------------- photos #}
+      <section aria-labelledby="h-photos">
+        <div class="section-head"><h2 id="h-photos">Photos</h2></div>
+        {% include "staff/catalog/_photos.html" %}
+        <form class="form card card__body" method="post" action="{% url 'staff:image_upload' product.pk %}" enctype="multipart/form-data">
+          {% csrf_token %}
+          <h3 class="card__title">Upload a photo</h3>
+          {{ upload_form }}
+          <div class="form-actions"><button class="btn btn--primary" type="submit">Upload</button></div>
+        </form>
+      </section>
+    </div>
+
+    {# ---------------------------------------------------------------- details #}
+    <aside class="card" aria-labelledby="h-details">
+      <div class="card__body stack">
+        <h2 id="h-details" class="card__title">Details</h2>
+        <form class="form" method="post" action="{% url 'staff:product_detail' product.pk %}">
+          {% csrf_token %}
+          {{ form }}
+          <div class="form-actions"><button class="btn btn--primary" type="submit">Save</button></div>
+        </form>
+        <form method="post" action="{% url 'staff:product_active' product.pk product.is_active|yesno:'deactivate,activate' %}">
+          {% csrf_token %}
+          {% if product.is_active %}
+            <button class="btn btn--danger" type="submit">Deactivate product</button>
+            <p class="field__help">Hides it from customers and removes it from their carts. Nothing is deleted; you can reactivate it.</p>
+          {% else %}
+            <button class="btn" type="submit">Reactivate product</button>
+          {% endif %}
+        </form>
+      </div>
+    </aside>
+  </div>
+{% endblock %}
