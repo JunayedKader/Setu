@@ -1,5 +1,5 @@
 """The multi-step checkout (ORD-1), shipping choice (SHP-1/2), COD (PAY-10, INV-5) and the
-minimal Order admin's "confirm COD" action."""
+read-only Order admin, with COD confirmation in the staff fulfilment view."""
 
 import pytest
 from django.test import Client
@@ -219,7 +219,8 @@ class TestOrderAdmin:
         assert staff_client.get(f"/admin/orders/order/{order.pk}/change/").status_code == 200
         assert staff_client.get("/admin/orders/order/add/").status_code == 403
 
-    def test_confirm_cod_action(self, staff_client: Client) -> None:
+    def test_staff_confirm_cod_orders_in_the_fulfilment_view(self, staff_client: Client) -> None:
+        # Phase 9: the admin's "confirm" action moved to /staff/orders/<number>/confirm/.
         variant = f.VariantFactory.create(stock=3)
         cod = f.OrderFactory.create(
             status=Order.Status.PENDING_CONFIRMATION, payment_method=Order.PaymentMethod.COD
@@ -229,15 +230,11 @@ class TestOrderAdmin:
         )
         online = f.OrderFactory.create()
 
-        response = staff_client.post(
-            "/admin/orders/order/",
-            {"action": "confirm_cod_orders", "_selected_action": [cod.pk, online.pk]},
-            follow=True,
-        )
+        confirmed = staff_client.post(f"/staff/orders/{cod.number}/confirm/", follow=True)
+        refused = staff_client.post(f"/staff/orders/{online.number}/confirm/", follow=True)
 
-        page = response.content.decode()
-        assert f"Confirmed: {cod.number}." in page
-        assert f"Not confirmed (not a COD order awaiting confirmation): {online.number}." in page
+        assert "Order confirmed." in confirmed.content.decode()
+        assert "isn&#x27;t possible any more" in refused.content.decode()
         cod.refresh_from_db()
         online.refresh_from_db()
         assert (cod.status, online.status) == ("confirmed", "pending_payment")

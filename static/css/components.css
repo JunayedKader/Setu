@@ -5,6 +5,7 @@
  *
  * Sections: 1 reset/base · 2 layout · 3 helpers · 4 buttons · 5 forms · 6 cards · 7 alerts · 8 badges
  *           9 tables · 10 navigation (header, breadcrumbs, steps, pagination) · 11 shop parts · 12 states
+ *           13 staff pages · 14 print
  */
 
 /* ===================================================================== 1. reset / base */
@@ -435,3 +436,55 @@ legend { font-weight: var(--weight-semibold); font-size: var(--text-lg); padding
 .error-page { text-align: center; padding-block: var(--space-12); }
 .error-page__code { font-size: var(--text-sm); font-weight: var(--weight-bold); color: var(--color-brand);
   letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: var(--space-2); }
+
+/* ===================================================================== 13. staff pages (Phase 9) */
+/* Section tabs under the page title: Orders · Sales report · Admin. */
+.subnav { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); border-bottom: 1px solid var(--color-border);
+  margin: 0 0 var(--space-6); padding: 0; list-style: none; }
+.subnav a { display: inline-flex; align-items: center; min-height: var(--control-height-sm); padding-bottom: var(--space-2);
+  color: var(--color-text); font-weight: var(--weight-medium); text-decoration: none; border-bottom: 2px solid transparent;
+  margin-bottom: -1px; }
+.subnav a:hover { color: var(--color-brand); }
+.subnav a[aria-current="page"] { color: var(--color-brand); border-bottom-color: var(--color-brand); }
+
+/* The fulfilment filters sit in a row above the table. */
+.filters--bar { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg);
+  padding: var(--space-4); margin-bottom: var(--space-4); }
+.filters--bar .form-actions { align-self: end; min-height: var(--control-height); }
+
+/* Staff notes: author and time above each note. */
+.notes { list-style: none; padding: 0; margin: 0 0 var(--space-4); }
+.notes li { padding-block: var(--space-3); border-bottom: 1px solid var(--color-border); }
+.notes li:first-child { padding-top: 0; }
+.notes p { margin: var(--space-1) 0 0; white-space: pre-line; }
+
+/* Big numbers at the top of the sales report. */
+.stat-row { display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  margin: 0 0 var(--space-6); }
+.stat dt { color: var(--color-text-muted); font-size: var(--text-sm); }
+.stat dd { margin: 0; font-size: var(--text-2xl); font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; }
+
+/* Packing slip: plain, high-contrast, fits one A4/Letter page. */
+.slip { max-width: 48rem; }
+.slip__head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-4);
+  border-bottom: 2px solid var(--color-text); padding-bottom: var(--space-4); margin-bottom: var(--space-6); }
+.slip__head > * { margin: 0; }
+.slip__parties { display: grid; gap: var(--space-6); grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  margin-bottom: var(--space-6); }
+.slip__collect { font-size: var(--text-xl); font-weight: var(--weight-bold); border: 2px solid var(--color-text);
+  border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); display: inline-block; }
+.slip__check { width: 3rem; }
+
+/* ===================================================================== 14. print */
+/* Printing any page drops the site chrome; the packing slip is meant to be printed. */
+@media print {
+  body { background: #fff; color: #000; display: block; }
+  .site-header, .site-footer, .skip-link, .messages, #htmx-error, .subnav, .breadcrumbs, .no-print { display: none !important; }
+  .site-main { padding: 0; }
+  .container { max-width: none; padding: 0; }
+  .card, .table-wrap { box-shadow: none; border-color: #000; }
+  .table thead th { background: none; color: #000; }
+  .table th, .table td { border-color: #999; }
+  a { color: #000; text-decoration: none; }
+  .slip { max-width: none; }
+}

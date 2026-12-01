@@ -13,6 +13,7 @@ from django.http import HttpRequest
 
 from apps.inventory import services
 from apps.inventory.models import StockAdjustment
+from config.admin import LoggedModelAdmin
 
 
 class StockAdjustmentForm(forms.ModelForm):  # type: ignore[type-arg]
@@ -37,7 +38,7 @@ class StockAdjustmentForm(forms.ModelForm):  # type: ignore[type-arg]
 
 
 @admin.register(StockAdjustment)
-class StockAdjustmentAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
+class StockAdjustmentAdmin(LoggedModelAdmin):
     form = StockAdjustmentForm
     list_display = ("created_at", "variant", "delta", "reason", "actor")
     list_select_related = ("variant",)

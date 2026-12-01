@@ -1,5 +1,6 @@
 """Data and simple properties only. Business logic belongs in services.py."""
 
+from collections.abc import Iterable
 from typing import Any, ClassVar
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
@@ -9,6 +10,7 @@ from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 
+from apps.accounts.permissions import role_has_module_perms, role_has_perm
 from apps.accounts.validators import bd_phone
 
 
@@ -76,6 +78,22 @@ class User(AbstractBaseUser, PermissionsMixin):
     def is_staff(self) -> bool:
         # Derived from role so the two can never disagree. Django admin reads this.
         return self.role in (self.Role.STAFF, self.Role.ADMIN)
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == self.Role.ADMIN
+
+    # ADM-4: permissions come from the role only (accounts/permissions.py). These replace
+    # PermissionsMixin's versions, so `is_superuser`, groups and per-user permissions grant
+    # nothing on their own: a superuser is simply someone whose role is admin.
+    def has_perm(self, perm: str, obj: object = None) -> bool:
+        return self.is_active and role_has_perm(self.role, perm)
+
+    def has_perms(self, perm_list: Iterable[str], obj: object = None) -> bool:
+        return all(self.has_perm(perm, obj) for perm in perm_list)
+
+    def has_module_perms(self, app_label: str) -> bool:
+        return self.is_active and role_has_module_perms(self.role, app_label)
 
 
 class Address(models.Model):

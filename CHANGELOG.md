@@ -5,6 +5,49 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 9 — Staff operations
+
+#### Added
+- New app `apps/staff`: the staff pages and the staff action log. It holds no business rules; it calls the
+  orders, payments and catalog services/selectors.
+- ADM-2 fulfilment view at `/staff/orders/`:
+  - The list filters by status, payment method and review flag, and searches by order number, email or phone.
+    The filters use HTMX like the product list, and the plain GET form still works.
+  - The order page shows lines, address, status history with actor and reason, and internal notes.
+  - It shows only the actions ORD-5 allows from the current status: confirm COD, pack, ship, deliver, cancel,
+    and refund (only within the 7-day return window). Cancel and refund need a reason and ask for confirmation.
+  - Flagged orders can be marked resolved with a note.
+- Packing slip at `/staff/orders/<number>/packing-slip/`: address, phone, items with SKU and quantity, no prices.
+  COD orders show "Cash to collect". A print stylesheet (`@media print`) hides the site chrome.
+- ADM-3 daily sales report at `/staff/reports/sales/` for a date range in Asia/Dhaka (last 7 days by default,
+  at most 366):
+  - One row per day, plus order count and revenue (order totals, delivery included).
+  - The top 10 products by units sold, with sizes and colours of one product grouped together.
+  - Counts paid, confirmed, packed, shipped and delivered orders.
+- ADM-4 staff vs admin permissions, decided by the role (`apps/accounts/permissions.py`; `User.has_perm`):
+  - Staff manage the catalog, add stock adjustments and view orders in the admin.
+  - Only admins see users, payments and the action log.
+- ADM-4 action log (`StaffAction`): every fulfilment action and every admin add, change and delete. Admin pages
+  log through `config.admin.LoggedModelAdmin`. Each entry is written in the same transaction as the action. Admins
+  get a read-only admin page for it.
+- `OrderNote` (append-only internal notes) and the services `orders.services.add_note` and `resolve_review`.
+- Admin pages for staff accounts (create, change role, deactivate; email unique ignoring case), and read-only
+  pages for payments and payment events. Admin only.
+- A "Staff" link in the header for staff and admins. A staff section in `/styleguide`.
+- Tests:
+  - A role × page matrix for the admin and the staff pages.
+  - Every transition through the view, including paid → delivered and COD confirmation → delivery.
+  - Cancel and refund, notes, review, and the packing slip.
+  - The sales report against a fixed data set, across the Asia/Dhaka day boundaries.
+  - Admin logging, and a guard that fails if any registered admin doesn't log.
+  - 144 new tests (964 total).
+
+#### Changed
+- The Order admin is read-only with no actions. Each row links to the fulfilment view. Phase 7's stopgap
+  transition actions are gone, and their tests now drive the staff pages instead.
+- Django's Groups admin is unregistered, because roles decide everything.
+- `static/js/setu.js`: `data-confirm` forms ask before they submit, and `data-print` buttons print the page.
+
 ### Phase 8 — Design system + UI polish
 
 #### Added

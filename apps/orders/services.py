@@ -29,7 +29,7 @@ from apps.inventory import selectors as inventory_selectors
 from apps.inventory import services as inventory_services
 from apps.notifications import services as notifications
 from apps.orders import links, selectors
-from apps.orders.models import Order, OrderItem, OrderStatusEvent
+from apps.orders.models import Order, OrderItem, OrderNote, OrderStatusEvent
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +48,8 @@ EXPIRY_ACTOR = "system:expiry"
 
 # ORD-9: a delivered order can be refunded for 7 days after delivery, not later.
 RETURN_WINDOW = timedelta(days=7)
+
+NOTE_MAX_LENGTH = 1000
 
 S = Order.Status
 # ORD-5, the whole state machine. Any transition not listed here raises InvalidTransition.
@@ -411,6 +413,42 @@ def flag_for_review(*, order_id: int, reason: str) -> None:
     order.review_reason = "; ".join(dict.fromkeys(reasons))[:255]
     order.save(update_fields=["needs_review", "review_reason", "updated_at"])
     logger.warning("Order %s flagged for review: %s", order.number, reason)
+
+
+@transaction.atomic
+def add_note(*, order_id: int, author: str, text: str) -> OrderNote:
+    """ADM-2: an internal staff note. Notes are never edited or deleted."""
+    text = text.strip()
+    if not text:
+        raise ValueError("A note needs some text")
+    order = Order.objects.get(pk=order_id)
+    return OrderNote.objects.create(order=order, author=author, text=text[:NOTE_MAX_LENGTH])
+
+
+@transaction.atomic
+def resolve_review(*, order_id: int, actor: str, note: str) -> bool:
+    """Clear the review flag (PAY-6 and friends) once staff have dealt with it.
+
+    The note (required) says what was done, e.g. "refunded ৳120 by hand in the SSLCommerz
+    panel"; it's stored as an order note together with the reason the order was flagged.
+    Returns False and changes nothing if the order isn't flagged (e.g. two staff at once).
+    """
+    note = note.strip()
+    if not note:
+        raise ValueError("Say what was done to resolve it")
+    order = _locked(order_id)
+    if not order.needs_review:
+        return False
+    flagged_for = order.review_reason or "no reason recorded"
+    order.needs_review = False
+    order.review_reason = ""
+    order.save(update_fields=["needs_review", "review_reason", "updated_at"])
+    OrderNote.objects.create(
+        order=order,
+        author=actor,
+        text=f"Review resolved. Flagged for: {flagged_for}. Resolution: {note}"[:NOTE_MAX_LENGTH],
+    )
+    return True
 
 
 _EXPIRY: dict[str, tuple[str, str]] = {

@@ -13,7 +13,7 @@
   <nav aria-label="Style guide sections" class="cluster text-sm">
     <a href="#colour">Colour</a><a href="#type">Type</a><a href="#space">Spacing</a><a href="#buttons">Buttons</a>
     <a href="#forms">Forms</a><a href="#cards">Cards</a><a href="#alerts">Alerts</a><a href="#badges">Badges</a>
-    <a href="#tables">Tables</a><a href="#navigation">Navigation</a><a href="#shop">Shop parts</a><a href="#states">States</a>
+    <a href="#tables">Tables</a><a href="#navigation">Navigation</a><a href="#shop">Shop parts</a><a href="#states">States</a><a href="#staff">Staff</a>
   </nav>
 
   {# ------------------------------------------------------------------ colour #}
@@ -267,5 +267,26 @@
       <p class="text-muted">The link may be old, or the product is no longer sold.</p>
       <p><a class="btn btn--primary" href="{{ products_url }}">Browse products</a></p>
     </div></div>
+  </section>
+
+  {# ------------------------------------------------------------------ staff pages (Phase 9) #}
+  <section class="sg-section" id="staff" aria-labelledby="h-staff">
+    <h2 id="h-staff">Staff pages</h2>
+    <h3>Section tabs</h3>
+    <nav aria-label="Example staff tabs"><ul class="subnav">
+      <li><a href="#staff" aria-current="page">Orders</a></li><li><a href="#staff">Sales report</a></li><li><a href="#staff">Products and stock (admin)</a></li>
+    </ul></nav>
+    <h3>Figures</h3>
+    <div class="stat-row">
+      <div class="card"><dl class="card__body stat"><dt>Orders</dt><dd>24</dd></dl></div>
+      <div class="card"><dl class="card__body stat"><dt>Revenue (incl. delivery)</dt><dd>৳58,300</dd></dl></div>
+    </div>
+    <h3>Notes</h3>
+    <ul class="notes">
+      <li><span class="text-sm text-muted">clerk@example.com · 1 Dec 2026, 10:15</span><p>Customer asked for a call before delivery.</p></li>
+      <li><span class="text-sm text-muted">clerk@example.com · 1 Dec 2026, 11:02</span><p>Called, delivery after 5 pm.</p></li>
+    </ul>
+    <h3>Packing slip: cash to collect</h3>
+    <p class="slip__collect">Cash to collect: ৳1,060</p>
   </section>
 {% endblock %}

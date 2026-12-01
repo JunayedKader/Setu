@@ -27,4 +27,20 @@
   document.addEventListener("htmx:afterRequest", function (event) {
     if (event.detail && event.detail.successful) hideError();
   });
+
+  // Staff pages (Phase 9). Forms with data-confirm ask before submitting (cancel, refund); without
+  // JavaScript they submit straight away, and the required reason field is the deliberate step.
+  document.addEventListener("submit", function (event) {
+    var form = event.target;
+    var question = form && form.getAttribute && form.getAttribute("data-confirm");
+    if (question && !window.confirm(question)) event.preventDefault();
+  });
+
+  // Print buttons (packing slip) are hidden until this script can make them work.
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[data-print]").forEach(function (button) {
+      button.hidden = false;
+      button.addEventListener("click", function () { window.print(); });
+    });
+  });
 })();
