@@ -29,7 +29,7 @@ class TestTemplatesUseTheComponents:
 
     @pytest.mark.parametrize("path", HTML, ids=_rel)
     def test_no_inline_styles_or_scripts(self, path: Path) -> None:
-        # Inline style attributes and on* handlers would be blocked by the Phase 10 CSP.
+        # Inline style attributes and on* handlers would be blocked by the Phase 11 CSP.
         text = path.read_text(encoding="utf-8")
         assert not re.search(r"\sstyle=", text)
         assert not re.search(r"\son[a-z]+=", text)

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}New variant · {{ product.name }} · Staff · Setu{% endblock %}
+{% block content %}
+  <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+    <li><a href="{% url 'staff:product_list' %}">Products</a></li>
+    <li><a href="{% url 'staff:product_detail' product.pk %}">{{ product.name }}</a></li>
+    <li><span aria-current="page">New variant</span></li>
+  </ol></nav>
+  <h1>New variant</h1>
+  <p class="text-muted">A new variant starts with no stock. Add units on the next page, with a reason.</p>
+
+  <form class="form page-narrow" method="post" action="{% url 'staff:variant_create' product.pk %}">
+    {% csrf_token %}
+    {{ form }}
+    <div class="form-actions">
+      <button class="btn btn--primary" type="submit">Add variant</button>
+      <a href="{% url 'staff:product_detail' product.pk %}">Cancel</a>
+    </div>
+  </form>
+{% endblock %}

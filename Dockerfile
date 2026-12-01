@@ -2,7 +2,7 @@
 # Setu — DEVELOPMENT image (Phase 0)
 #
 # One stage, dev dependencies included, source code bind-mounted by Compose.
-# Phase 11 replaces this with a multi-stage production build: small runtime
+# Phase 12 replaces this with a multi-stage production build: small runtime
 # image, no dev deps, read-only filesystem, base image pinned by digest.
 # =============================================================================
 

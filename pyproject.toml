@@ -93,6 +93,6 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers --ds=config.settings.test"
 filterwarnings = [
     # WhiteNoise warns that STATIC_ROOT doesn't exist; collectstatic only runs in the image
-    # build (Phase 11), so it's expected in tests.
+    # build (Phase 12), so it's expected in tests.
     "ignore:No directory at.*staticfiles:UserWarning",
 ]

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Photo · {{ product.name }} · Staff · Setu{% endblock %}
+{% block content %}
+  <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+    <li><a href="{% url 'staff:product_list' %}">Products</a></li>
+    <li><a href="{% url 'staff:product_detail' product.pk %}">{{ product.name }}</a></li>
+    <li><span aria-current="page">Photo</span></li>
+  </ol></nav>
+  <h1>Photo of {{ product.name }}</h1>
+
+  <div class="page-medium stack">
+    <img class="thumb thumb--lg" src="{{ image.display_url }}" alt="{{ image.alt_text }}" width="192" height="192">
+
+    <form class="form" method="post" action="{% url 'staff:image_detail' image.pk %}">
+      {% csrf_token %}
+      {{ alt_form }}
+      <div class="form-actions">
+        <button class="btn btn--primary" type="submit">Save alt text</button>
+        <a href="{% url 'staff:product_detail' product.pk %}">Back to the product</a>
+      </div>
+    </form>
+
+    <form class="form card card__body" method="post" action="{% url 'staff:image_replace' image.pk %}" enctype="multipart/form-data">
+      {% csrf_token %}
+      <h2 class="card__title">Replace the photo</h2>
+      <p class="text-muted">Keeps its place and alt text. The old file is removed from storage.</p>
+      {{ replace_form }}
+      <div class="form-actions"><button class="btn" type="submit">Replace</button></div>
+    </form>
+
+    <section class="card" aria-labelledby="h-delete">
+      <div class="card__body stack-sm">
+        <h2 id="h-delete" class="card__title">Delete</h2>
+        <p class="text-muted">Removes the photo and its files. This can't be undone.</p>
+        <form method="post" action="{% url 'staff:image_delete' image.pk %}">
+          {% csrf_token %}
+          <button class="btn btn--danger" type="submit">Delete photo</button>
+        </form>
+      </div>
+    </section>
+  </div>
+{% endblock %}

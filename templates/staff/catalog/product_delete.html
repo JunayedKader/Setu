@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Delete {{ product.name }} · Staff · Setu{% endblock %}
+{% block content %}
+  <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>
+    <li><a href="{% url 'staff:product_list' %}">Products</a></li>
+    <li><a href="{% url 'staff:product_detail' product.pk %}">{{ product.name }}</a></li>
+    <li><span aria-current="page">Delete</span></li>
+  </ol></nav>
+  <h1>Delete {{ product.name }}?</h1>
+
+  <div class="page-medium stack">
+    <div class="alert alert--warning" role="note">
+      <div class="stack-sm">
+        <p>This can't be undone. Deleting removes:</p>
+        <ul data-delete-preview>
+          <li>the product and its {{ preview.variant_count }} variant{{ preview.variant_count|pluralize }}</li>
+          <li>{{ preview.photo_count }} photo{{ preview.photo_count|pluralize }}, and their files</li>
+          <li>{{ preview.stock_adjustment_count }} stock change{{ preview.stock_adjustment_count|pluralize }} (a copy is kept in the action log)</li>
+          <li>the product from any customer's cart</li>
+        </ul>
+        <p>Only a product that was never ordered can be deleted. If it was, it stays, and you can deactivate it instead.</p>
+      </div>
+    </div>
+    <form method="post" action="{% url 'staff:product_delete' product.pk %}">
+      {% csrf_token %}
+      <div class="form-actions">
+        <button class="btn btn--danger" type="submit">Delete product</button>
+        <a href="{% url 'staff:product_detail' product.pk %}">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

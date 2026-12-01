@@ -1,6 +1,6 @@
 /* /styleguide page only (loaded by templates/styleguide.html). Demo layout, not part of the design system.
  * Swatches, type samples and spacing bars pick their token by data attribute, so the page needs no inline
- * style attributes (they'd be blocked by the Phase 10 CSP). */
+ * style attributes (they'd be blocked by the Phase 11 CSP). */
 .sg-section { padding-block: var(--space-8); border-top: 1px solid var(--color-border); margin-top: var(--space-8); }
 .sg-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); align-items: start; }
 

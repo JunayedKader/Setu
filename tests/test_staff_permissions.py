@@ -7,6 +7,7 @@ from django.test import Client
 
 from apps.accounts.models import User
 from apps.accounts.permissions import STAFF_PERMISSIONS
+from apps.catalog.models import Category, Product, ProductImage, Variant
 from apps.staff.models import StaffAction
 from config.admin import LoggedModelAdmin
 from tests import factories as f
@@ -274,8 +275,105 @@ class TestStaffPages:
         assert 'href="/staff/orders/"' in _client(R.STAFF).get("/").content.decode()
         assert 'href="/staff/orders/"' not in _client(R.CUSTOMER).get("/").content.decode()
 
+    def test_nav_links_to_the_catalog_pages(self) -> None:
+        body = _client(R.STAFF).get("/staff/orders/").content.decode()
+
+        assert 'href="/staff/catalog/products/"' in body
+        assert 'href="/staff/catalog/categories/"' in body
+
     def test_home_redirects_to_the_orders(self) -> None:
         response = _client(R.STAFF).get("/staff/")
 
         assert response.status_code == 302
         assert response["Location"] == "/staff/orders/"
+
+
+# ADM-5: every catalog page and action, for every role. {c} category, {p} product, {v} variant,
+# {i} photo.
+CATALOG_PAGES = [
+    "/staff/catalog/",
+    "/staff/catalog/categories/",
+    "/staff/catalog/categories/new/",
+    "/staff/catalog/categories/{c}/",
+    "/staff/catalog/products/",
+    "/staff/catalog/products/new/",
+    "/staff/catalog/products/{p}/",
+    "/staff/catalog/products/{p}/variants/new/",
+    "/staff/catalog/variants/{v}/",
+    "/staff/catalog/photos/{i}/",
+]
+CATALOG_ACTIONS = [
+    "/staff/catalog/categories/new/",
+    "/staff/catalog/categories/{c}/",
+    "/staff/catalog/categories/{c}/delete/",
+    "/staff/catalog/products/new/",
+    "/staff/catalog/products/{p}/",
+    "/staff/catalog/products/{p}/deactivate/",
+    "/staff/catalog/products/{p}/activate/",
+    "/staff/catalog/products/{p}/delete/",
+    "/staff/catalog/products/{p}/variants/new/",
+    "/staff/catalog/products/{p}/photos/",
+    "/staff/catalog/variants/{v}/",
+    "/staff/catalog/variants/{v}/stock/",
+    "/staff/catalog/variants/{v}/deactivate/",
+    "/staff/catalog/variants/{v}/activate/",
+    "/staff/catalog/photos/{i}/",
+    "/staff/catalog/photos/{i}/replace/",
+    "/staff/catalog/photos/{i}/delete/",
+    "/staff/catalog/photos/{i}/move/up/",
+    "/staff/catalog/photos/{i}/move/down/",
+]
+
+
+class TestCatalogPages:
+    @pytest.fixture
+    def ids(self) -> dict[str, int]:
+        variant = f.VariantFactory.create()
+        image = f.ProductImageFactory.create(product=variant.product)
+        return {
+            "c": f.CategoryFactory.create().pk,
+            "p": variant.product_id,
+            "v": variant.pk,
+            "i": image.pk,
+        }
+
+    @pytest.mark.parametrize("url", CATALOG_PAGES)
+    def test_visitors_are_sent_to_login(
+        self, client: Client, url: str, ids: dict[str, int]
+    ) -> None:
+        response = client.get(url.format(**ids))
+
+        assert response.status_code == 302
+        assert response["Location"].startswith("/accounts/login/")
+
+    @pytest.mark.parametrize("url", CATALOG_PAGES)
+    def test_customers_get_403(self, url: str, ids: dict[str, int]) -> None:
+        assert _client(R.CUSTOMER).get(url.format(**ids)).status_code == 403
+
+    @pytest.mark.parametrize("role", [R.STAFF, R.ADMIN])
+    @pytest.mark.parametrize("url", CATALOG_PAGES)
+    def test_staff_and_admin_open_them(self, url: str, role: str, ids: dict[str, int]) -> None:
+        assert _client(role).get(url.format(**ids)).status_code == 200
+
+    @pytest.mark.parametrize("url", CATALOG_ACTIONS)
+    def test_customers_and_visitors_cant_change_anything(
+        self, client: Client, url: str, ids: dict[str, int]
+    ) -> None:
+        before = (
+            Category.objects.count(),
+            Product.objects.filter(is_active=True).count(),
+            Variant.objects.filter(is_active=True).count(),
+            list(ProductImage.objects.values_list("pk", "image", "position")),
+        )
+
+        assert _client(R.CUSTOMER).post(url.format(**ids)).status_code == 403
+        assert client.post(url.format(**ids)).status_code == 302  # to the login page
+
+        after = (
+            Category.objects.count(),
+            Product.objects.filter(is_active=True).count(),
+            Variant.objects.filter(is_active=True).count(),
+            list(ProductImage.objects.values_list("pk", "image", "position")),
+        )
+        assert after == before
+        assert not StaffAction.objects.exists()

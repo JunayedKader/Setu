@@ -1,0 +1,39 @@
+{# The staff product table: inside product_list.html, and on its own as the HTMX response to the filters. #}
+<div class="results-bar">
+  <p class="text-muted" role="status" data-result-count>{{ page.paginator.count }} product{{ page.paginator.count|pluralize }}</p>
+  <p class="loading htmx-indicator"><span class="spinner" aria-hidden="true"></span>Updating…</p>
+</div>
+
+{% if products %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr>
+        <th scope="col"><span class="visually-hidden">Photo</span></th><th scope="col">Product</th>
+        <th scope="col">Category</th><th scope="col" class="num">Variants</th><th scope="col">Status</th>
+      </tr></thead>
+      <tbody>
+        {% for product in products %}
+          <tr data-product="{{ product.slug }}">
+            <td>{% with image=product.primary_image %}{% if image %}<img class="thumb" src="{{ image.display_url }}" alt="" width="56" height="56" loading="lazy">{% else %}<span class="thumb thumb--empty" aria-hidden="true">—</span>{% endif %}{% endwith %}</td>
+            <td><a href="{% url 'staff:product_detail' product.pk %}">{{ product.name }}</a><div class="text-sm text-muted break-anywhere">{{ product.slug }}</div></td>
+            <td>{{ product.category }}</td>
+            <td class="num">{{ product.active_variant_count }}{% if product.active_variant_count != product.variant_count %} <span class="text-muted">of {{ product.variant_count }}</span>{% endif %}</td>
+            <td><div class="cluster">
+              {% if product.is_active %}{% include "components/badge.html" with tone="success" label="Active" %}{% else %}{% include "components/badge.html" with tone="neutral" label="Inactive" %}{% endif %}
+              {% if product.is_active and not product.active_variant_count %}{% include "components/badge.html" with tone="warning" label="Hidden: no active variant" %}{% endif %}
+            </div></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div hx-boost="true" hx-target="#results" hx-push-url="true" hx-indicator="#results">
+    {% include "components/pagination.html" with page=page prev_label="Newer" next_label="Older" %}
+  </div>
+{% elif is_filtered %}
+  {% url 'staff:product_list' as list_url %}
+  {% include "components/empty_state.html" with title="No products match" text="Try another search word, category or status." action_url=list_url action_label="Show all products" %}
+{% else %}
+  {% url 'staff:product_create' as create_url %}
+  {% include "components/empty_state.html" with title="No products yet" text="Add a product, then its variants and photos." action_url=create_url action_label="Add product" %}
+{% endif %}
