@@ -36,6 +36,22 @@
     if (question && !window.confirm(question)) event.preventDefault();
   });
 
+  // Product page option buttons: the quantity limit follows the chosen option's stock (capped at 10,
+  // CRT-3), and an old "Added" message is cleared. Without JavaScript the limit stays the first
+  // option's, and the cart refuses anything over the stock with a message.
+  document.addEventListener("change", function (event) {
+    var radio = event.target;
+    if (!radio || radio.name !== "variant_id" || !radio.hasAttribute("data-max")) return;
+    var form = radio.form;
+    var quantity = form && form.querySelector("input[name=quantity]");
+    if (!quantity) return;
+    var max = parseInt(radio.getAttribute("data-max"), 10) || 1;
+    quantity.max = String(max);
+    if (parseInt(quantity.value, 10) > max) quantity.value = String(max);
+    var status = form.querySelector(".add-to-cart__status");
+    if (status) status.textContent = "";
+  });
+
   // Print buttons (packing slip) are hidden until this script can make them work.
   document.addEventListener("DOMContentLoaded", function () {
     document.querySelectorAll("[data-print]").forEach(function (button) {

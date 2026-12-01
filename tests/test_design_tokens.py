@@ -61,6 +61,14 @@ PAIRS = [
     ("--color-danger-text", "--color-surface", TEXT),  # field errors
     ("--color-info-text", "--color-info-bg", TEXT),
     ("--color-neutral-text", "--color-neutral-bg", TEXT),
+    # Option chips on the product page: stock text and sale price, on a chip and on a selected chip.
+    ("--color-success-text", "--color-surface", TEXT),
+    ("--color-success-text", "--color-brand-subtle", TEXT),
+    ("--color-warning-text", "--color-surface", TEXT),
+    ("--color-warning-text", "--color-brand-subtle", TEXT),
+    ("--color-accent", "--color-brand-subtle", TEXT),
+    ("--color-text", "--color-brand-subtle", TEXT),
+    ("--color-neutral-text", "--color-surface-muted", TEXT),  # out-of-stock chip
     ("--color-border-strong", "--color-surface", UI),  # input borders
     ("--color-brand", "--color-surface", UI),  # focus ring
 ]

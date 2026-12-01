@@ -21,37 +21,51 @@
       <h1>{{ product.name }}</h1>
       {% if product.description %}<p class="prose">{{ product.description|linebreaksbr }}</p>{% endif %}
 
-      <h2 class="h-label">{% if product.variants.all|length > 1 %}Choose an option{% else %}Buy{% endif %}</h2>
-      <ul class="variant-list list-plain">
-        {% for variant in product.variants.all %}
-          <li class="variant">
-            <div class="stack-sm">
-              {% if variant.attributes_label %}<p class="variant__name">{{ variant.attributes_label }}</p>{% endif %}
-              <p class="cluster">
-                <span class="price{% if variant.is_on_sale %} price--sale{% endif %}"><strong>{{ variant.price_paisa|taka }}</strong></span>
-                {% if variant.is_on_sale %}<span class="price--was">was <s>{{ variant.compare_at_price_paisa|taka }}</s></span>{% endif %}
-                <span class="badge badge--{% if variant.availability == 'in_stock' %}success{% elif variant.availability == 'low' %}warning{% else %}neutral{% endif %}" data-availability="{{ variant.availability }}">{{ variant.availability_label }}</span>
-              </p>
+      {% with variants=product.variants.all chosen=product.first_in_stock_variant %}
+      {# One form for the whole product: pick an option, a quantity, then Add to cart. #}
+      {# CRT-5: with HTMX the result appears next to the button; without it, a normal POST to the cart. #}
+      <form class="buy-box" method="post" action="{% url 'cart:add' %}"
+            hx-post="{% url 'cart:add' %}" hx-target="#added" hx-disabled-elt="find button">
+        {% csrf_token %}
+        {% if variants|length > 1 or variants.0.attributes %}
+          {# Options as buttons, each with its price and CAT-5 stock state. The first one in stock starts selected. #}
+          <fieldset class="option-picker">
+            <legend class="option-picker__legend">{{ product.option_names|default:"Option" }}</legend>
+            <div class="option-chips">
+              {% for variant in variants %}
+                {% include "components/option_chip.html" with variant=variant chosen=chosen only %}
+              {% endfor %}
             </div>
-            {% if variant.stock > 0 %}
-              {# CRT-5: with HTMX the result appears next to the button; without it, a normal POST to the cart. #}
-              {# max is min(stock, 10) (CRT-3); the server checks again. #}
-              <form class="add-to-cart" method="post" action="{% url 'cart:add' %}"
-                    hx-post="{% url 'cart:add' %}" hx-target="#added-{{ variant.pk }}" hx-disabled-elt="find button">
-                {% csrf_token %}
-                <input type="hidden" name="variant_id" value="{{ variant.pk }}">
-                <label class="visually-hidden" for="qty-{{ variant.pk }}">Quantity{% if variant.attributes_label %} ({{ variant.attributes_label }}){% endif %}</label>
-                <input class="input input--qty" id="qty-{{ variant.pk }}" type="number" name="quantity" value="1" min="1"
-                       max="{% if variant.stock < 10 %}{{ variant.stock }}{% else %}10{% endif %}" inputmode="numeric">
-                <button class="btn btn--primary" type="submit">
-                  <span class="spinner htmx-indicator" aria-hidden="true"></span>Add to cart
-                </button>
-                <span class="add-to-cart__status" id="added-{{ variant.pk }}" role="status"></span>
-              </form>
-            {% endif %}
-          </li>
-        {% endfor %}
-      </ul>
+          </fieldset>
+        {% else %}
+          {# A single variant with no options: no choice to make, just its price and stock state. #}
+          {% with variant=variants.0 %}
+            <p class="cluster">
+              <span class="price{% if variant.is_on_sale %} price--sale{% endif %}"><strong>{{ variant.price_paisa|taka }}</strong></span>
+              {% if variant.is_on_sale %}<span class="price--was">was <s>{{ variant.compare_at_price_paisa|taka }}</s></span>{% endif %}
+              <span class="badge badge--{% if variant.availability == 'in_stock' %}success{% elif variant.availability == 'low' %}warning{% else %}neutral{% endif %}" data-availability="{{ variant.availability }}">{{ variant.availability_label }}</span>
+            </p>
+            {% if chosen %}<input type="hidden" name="variant_id" value="{{ variant.pk }}">{% endif %}
+          {% endwith %}
+        {% endif %}
+
+        {% if chosen %}
+          {# max is min(stock, 10) of the selected option (CRT-3); setu.js updates it when the choice changes, #}
+          {# and the server checks again either way. #}
+          <div class="add-to-cart">
+            <label class="visually-hidden" for="quantity">Quantity</label>
+            <input class="input input--qty" id="quantity" type="number" name="quantity" value="1" min="1"
+                   max="{{ chosen.quantity_max }}" inputmode="numeric">
+            <button class="btn btn--primary" type="submit">
+              <span class="spinner htmx-indicator" aria-hidden="true"></span>Add to cart
+            </button>
+            <span class="add-to-cart__status" id="added" role="status"></span>
+          </div>
+        {% elif variants|length > 1 or variants.0.attributes %}
+          <p class="text-muted">Every option is out of stock right now.</p>
+        {% endif %}
+      </form>
+      {% endwith %}
       <p class="text-sm text-muted">Delivery charge and cash on delivery are shown at checkout.</p>
     </div>
   </div>

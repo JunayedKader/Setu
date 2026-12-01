@@ -239,6 +239,17 @@
     </ul>
     <h3>Prices</h3>
     <p class="cluster"><span class="price">৳1,250</span> <span><span class="price price--sale">৳990</span> <s class="price--was">৳1,250</s></span></p>
+    <h3>Option buttons (product page)</h3>
+    <p class="text-sm text-muted">One per variant: name, price and stock state (CAT-5). Radio buttons underneath, so
+      arrow keys move between them and the form works without JavaScript. Out of stock can't be chosen.</p>
+    <fieldset class="option-picker">
+      <legend class="option-picker__legend">Size</legend>
+      <div class="option-chips">
+        {% for variant in options %}
+          {% include "components/option_chip.html" with variant=variant chosen=options.0 only %}
+        {% endfor %}
+      </div>
+    </fieldset>
   </section>
 
   {# ------------------------------------------------------------------ states #}
