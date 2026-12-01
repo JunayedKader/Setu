@@ -33,6 +33,10 @@ class Payment(models.Model):
     provider_txn_id = models.CharField(max_length=100, unique=True)
     amount_paisa = models.PositiveBigIntegerField()
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    # When the provider first reported this attempt failed. Set once and never cleared, even if
+    # the payment succeeds later, so counting it gives a number that only grows: the
+    # `setu_payment_failures_total` metric (Phase 11).
+    failed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

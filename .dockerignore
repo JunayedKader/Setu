@@ -21,6 +21,8 @@ __pycache__/
 htmlcov/
 
 # Generated files
+# Database backups (Phase 11): real customer data, never in an image.
+backups/
 staticfiles/
 media/
 celerybeat-schedule*

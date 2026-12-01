@@ -12,7 +12,7 @@ from django.urls import reverse, reverse_lazy
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from apps.accounts import selectors, services
+from apps.accounts import ratelimit, selectors, services
 from apps.accounts.forms import AddressForm, LoginForm, PasswordResetRequestForm, RegisterForm
 from apps.accounts.models import User
 
@@ -79,8 +79,18 @@ def resend_verification(request: HttpRequest) -> HttpResponse:
     if user.email_verified:
         messages.info(request, "Your email is already verified.")
     else:
-        services.send_verification(user=user, base_url=_base_url(request))
-        messages.success(request, f"We've sent a new verification link to {user.email}.")
+        try:
+            services.resend_verification(
+                user=user, base_url=_base_url(request), ip=ratelimit.client_ip(request)
+            )
+        except services.EmailRateLimited:
+            messages.error(
+                request,
+                "We've already sent several links in the last hour. Please check your inbox"
+                " (and spam folder), or try again later.",
+            )
+        else:
+            messages.success(request, f"We've sent a new verification link to {user.email}.")
     return redirect("accounts:account")
 
 
@@ -131,13 +141,26 @@ def account(request: HttpRequest) -> HttpResponse:
 
 def password_reset_request(request: HttpRequest) -> HttpResponse:
     form = PasswordResetRequestForm(request.POST or None)
+    status = 200
     if request.method == "POST" and form.is_valid():
-        services.request_password_reset(
-            email=form.cleaned_data["email"], base_url=_base_url(request)
-        )
-        # Same response whether or not the email has an account.
-        return redirect("accounts:password_reset_sent")
-    return render(request, "accounts/password_reset_request.html", {"form": form})
+        try:
+            services.request_password_reset_limited(
+                email=form.cleaned_data["email"],
+                base_url=_base_url(request),
+                ip=ratelimit.client_ip(request),
+            )
+        except services.EmailRateLimited:
+            form.add_error(None, "Too many reset requests. Please wait an hour, then try again.")
+            status = 429
+        else:
+            # Same response whether or not the email has an account.
+            return redirect("accounts:password_reset_sent")
+    response = render(
+        request, "accounts/password_reset_request.html", {"form": form}, status=status
+    )
+    if status == 429:
+        response["Retry-After"] = str(ratelimit.HOUR)
+    return response
 
 
 def password_reset_sent(request: HttpRequest) -> HttpResponse:
