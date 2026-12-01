@@ -61,7 +61,7 @@
   --focus-offset: 2px;
 
   /* ---------------------------------------------------------------- type
-   * System font stack: no font files to host or download, nothing for the Phase 10 CSP to allow.
+   * System font stack: no font files to host or download, nothing for the Phase 11 CSP to allow.
    * Bangla text falls back to the OS font (Noto Sans Bengali / Vrinda / Kohinoor Bangla). */
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans",
     "Noto Sans Bengali", "Vrinda", "Kohinoor Bangla", sans-serif;

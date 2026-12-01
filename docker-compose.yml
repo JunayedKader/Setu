@@ -8,7 +8,7 @@
 #
 # Every image is pinned to an exact version — never `latest` — so the stack
 # that works today still works in six months.
-# Dev-only by design: Kubernetes (Phase 13) uses a Helm chart, not this file.
+# Dev-only by design: Kubernetes (Phase 14) uses a Helm chart, not this file.
 # =============================================================================
 
 # Compose v2+ ignores the top-level `version:` key, so it's omitted.
@@ -132,7 +132,7 @@ services:
 
   # ---------------------------------------------------------------------------
   # SeaweedFS: S3-compatible object storage for product images (Phase 3).
-  # Same S3 API on k3s later; Azure Blob in the cloud (Phase 17).
+  # Same S3 API on k3s later; Azure Blob in the cloud (Phase 18).
   # Chosen over MinIO, whose free community images are no longer published
   # (Docker Hub image gone, quay.io needs a login — checked 2026-11-30).
   # Alternatives not taken: Garage (AGPL, fewer S3 features), RustFS (young),
@@ -255,7 +255,7 @@ volumes:
 #     delete buckets, or touch any other bucket);
 #   - anonymous: read-only on the media bucket, so browsers can load images.
 # The `:-dev-only-…` fallbacks match config/settings/dev.py, so a .env made
-# before Phase 3 still works. Real deployments set real keys (Phase 13/14).
+# before Phase 3 still works. Real deployments set real keys (Phase 14/15).
 # Alternative not taken: signed, expiring image URLs (no anonymous access) —
 # uglier URLs that can't be cached; product images are public anyway.
 # -----------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 """Production. Every value comes from the environment; required ones have no default.
 
-Full hardening (HSTS, CSP, secure cookies, `check --deploy` clean) lands in Phase 10.
+Full hardening (HSTS, CSP, secure cookies, `check --deploy` clean) lands in Phase 11.
 """
 
 from .base import *  # noqa: F403

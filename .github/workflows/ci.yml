@@ -6,7 +6,7 @@
 # Supply-chain rule: every third-party action is pinned to a full commit SHA,
 # with the human-readable version in a comment. A tag like `v4` can be moved
 # to malicious code by whoever controls the repo; a SHA can't. Dependabot
-# (Phase 11) will bump the SHAs.
+# (Phase 12) will bump the SHAs.
 # =============================================================================
 name: ci
 
@@ -96,7 +96,7 @@ jobs:
         run: uv run pytest
 
   # ---------------------------------------------------------------------------
-  # Build: prove the Dockerfile builds. Nothing is pushed yet — Phase 11 adds
+  # Build: prove the Dockerfile builds. Nothing is pushed yet — Phase 12 adds
   # Trivy scanning, an SBOM and pushing SHA-tagged images to GHCR.
   # ---------------------------------------------------------------------------
   build:
