@@ -1,0 +1,25 @@
+# =============================================================================
+# Setu: Compose override for performance runs (Phase 11). Not for daily dev.
+#
+#   make perf-up    → docker compose -f docker-compose.yml -f docker-compose.perf.yml up -d --wait
+#   make load       → k6 load test against it (tests/load/load.js)
+#   make up         → back to the normal dev stack
+#
+# Why an override: the dev stack runs Django with DEBUG on and Gunicorn with
+# --reload. DEBUG keeps every SQL query in memory and renders slower error
+# pages; --reload watches files. Measuring that would describe the dev setup,
+# not the app. This file changes only those two things, plus the worker count.
+# Everything else (images, nginx, Postgres, Redis, data) is the same stack.
+# Alternative not taken: building the Phase 12 production image first — it
+# doesn't exist yet; SPEC §4's target is re-measured on k3s in Phase 14.
+# =============================================================================
+services:
+  web:
+    # No --reload. Bind address and the rest come from gunicorn.conf.py.
+    command: gunicorn config.wsgi:application
+    environment:
+      DJANGO_DEBUG: "false"
+      # 4 sync workers: about one per CPU core available to Docker here
+      # (docs/perf.md lists the machine). More workers than cores only adds
+      # context switching for this CPU-bound, short-request workload.
+      GUNICORN_WORKERS: "4"

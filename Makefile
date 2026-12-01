@@ -17,7 +17,8 @@ RUN     := $(COMPOSE) run --rm web
 
 # None of these targets are files; without .PHONY, a file called `test` would
 # stop `make test` from running.
-.PHONY: help up down logs test lint fmt audit migrate seed erd shell
+.PHONY: help up down logs test lint fmt audit migrate seed erd shell \
+        backup restore-test restore perf-up load-smoke load
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-13s %s\n", $$1, $$2}'
@@ -28,7 +29,12 @@ help: ## Show this help
 	cp .env.example .env
 	@echo "Created .env from .env.example"
 
-up: .env ## Start the full stack; returns once every service is healthy
+# The backup service writes into ./backups. Created here, as you, before Compose
+# starts: a bind-mount folder Docker creates itself is owned by root.
+backups:
+	mkdir -p backups
+
+up: .env backups ## Start the full stack; returns once every service is healthy
 	$(COMPOSE) up -d --build --wait
 
 down: ## Stop the stack (data volumes are kept)
@@ -76,3 +82,42 @@ erd: .env ## Regenerate docs/erd.png from the models
 
 shell: .env ## Open a Django shell
 	$(RUN) python manage.py shell
+
+# ---------------------------------------------------------------- backups (Phase 11)
+# All three run the backup service's script (deploy/docker/backup/backup.sh) in a
+# throwaway container. docs/runbook.md has the full restore procedure.
+BACKUP := $(COMPOSE) run --rm --no-deps -T backup
+
+backup: .env backups ## Take a Postgres backup now (into ./backups)
+	$(BACKUP) once
+
+restore-test: .env backups ## Restore the newest backup into a scratch DB and check every row count
+	$(BACKUP) restore-test $(if $(FILE),/backups/$(notdir $(FILE)))
+
+# Replaces the live database. Asks for CONFIRM=yes, stops everything that writes
+# to the database first, and starts it again afterwards (migrations included, in
+# case the backup is from an older release).
+restore: .env ## Restore FILE=backups/<name>.dump over the live DB (needs CONFIRM=yes)
+	@test -n "$(FILE)" || { echo "usage: make restore FILE=backups/setu-<time>.dump CONFIRM=yes"; exit 1; }
+	@test "$(CONFIRM)" = yes || { echo "This replaces the live database. Re-run with CONFIRM=yes."; exit 1; }
+	$(COMPOSE) stop web worker beat
+	$(BACKUP) restore /backups/$(notdir $(FILE))
+	$(RUN) python manage.py migrate
+	$(COMPOSE) up -d --wait web worker beat
+
+# ---------------------------------------------------------------- load tests (Phase 11)
+# k6 in a pinned container on the Compose network, aimed at nginx; scripts in
+# tests/load/, results recorded in docs/perf.md. Alternative not taken:
+# installing k6 on the host (one more tool to keep at the right version).
+K6       := grafana/k6:2.4.0
+K6_RUN   := docker run --rm -i --network setu_default -v "$(CURDIR)/tests/load:/scripts:ro" $(K6) run
+PERF     := $(COMPOSE) -f docker-compose.yml -f docker-compose.perf.yml
+
+perf-up: .env backups ## Run the stack as for a perf test: DEBUG off, no --reload, 4 workers
+	$(PERF) up -d --build --wait
+
+load-smoke: ## k6 smoke test: 1 user, 30 s, no errors allowed
+	$(K6_RUN) /scripts/smoke.js
+
+load: ## k6 load test: 50 users, ~5 min; fails if p95 >= 300 ms (run `make perf-up` first)
+	$(K6_RUN) /scripts/load.js

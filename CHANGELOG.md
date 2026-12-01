@@ -5,6 +5,50 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 11 — App hardening
+
+#### Added
+- **JSON logs with a request ID** (`config/observability/`):
+  - Every response has an `X-Request-ID`. nginx makes it, Django and nginx both log it, and Celery tasks queued
+    by the request log it too, together with their `task_id` and `task_name`.
+  - One `setu.request` line per request (method, path, status, duration, user ID). Gunicorn's own lines are JSON
+    as well. `LOG_FORMAT=text` switches to plain lines.
+- **`/metrics` for Prometheus:**
+  - Request latency and status counts from django-prometheus, summed over every Gunicorn worker.
+  - `setu_orders_created_total`, `setu_payment_failures_total` and `setu_celery_queue_depth`.
+  - Not reachable through nginx.
+- **OpenTelemetry tracing** of Django, SQL, Redis, Celery (web → worker in one trace) and the payment providers'
+  HTTP calls. On when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Optional Jaeger in Compose
+  (`docker compose --profile tracing up -d jaeger`).
+- **Security headers:**
+  - A strict Content-Security-Policy and a Permissions-Policy on every response.
+  - In production: HSTS (1 year, subdomains), HTTPS redirect except the probes, secure cookies.
+  - `manage.py check --deploy --fail-level WARNING` passes on prod settings; CI checks it.
+- **Rate limits:**
+  - Placing an order and "Try again" on a payment: 5 per 10 min per session or account, 30 per IP. A friendly 429
+    page.
+  - Payment webhooks: 120 a minute per provider and IP, refused before anything is stored.
+  - Password-reset emails: 3 an hour per address. Resend-verification: 3 an hour per account.
+  - Login limits unchanged.
+- **Graceful shutdown:** `gunicorn.conf.py` (worker count and timeouts from env, 30 s to finish running requests).
+  Compose waits 35 s for web and 60 s for the worker before killing.
+- **pip-audit:** a CI job and `make audit`.
+- **Load tests:** k6 scripts in `tests/load/` (`make load-smoke`, `make load`) and `docker-compose.perf.yml`
+  (`make perf-up`). Results are in `docs/perf.md`: p95 15 ms on list pages and 7 ms on product pages at 50 users.
+- **Daily Postgres backups:** a `backup` service writes into `./backups/` and keeps 7 days. `make backup`,
+  `make restore-test` (restores into a scratch database and checks every table's row count) and
+  `make restore FILE=… CONFIRM=yes`.
+- `docs/runbook.md`: deploy, rollback, backups, restore, logs, metrics, traces, shutdown, rate limits.
+- `Payment.failed_at` (migration `payments.0003_payment_failed_at`): when the provider first reported the attempt
+  failed. It's never cleared, so the failure count can only grow.
+- Tests: logs and request IDs, metrics, every header, prod settings (`check --deploy`, redirect, HSTS), every rate
+  limit. 80 new tests (1251 total).
+
+#### Changed
+- The Dockerfile's `CMD` and Compose's web command now take their settings from `gunicorn.conf.py`.
+- `.env.example` lists `DB_CONN_MAX_AGE`, `EMAIL_BACKEND`, `CELERY_BROKER_URL` and every new variable.
+- htmx is configured not to inject inline styles or use eval (`base.html`), as the CSP requires.
+
 ### Phase 10 — Staff catalog management
 
 #### Added
