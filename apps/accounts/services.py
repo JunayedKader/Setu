@@ -40,6 +40,10 @@ class LoginRateLimited(Exception):
     """Too many attempts for this account or from this IP (ACC-6)."""
 
 
+class EmailRateLimited(Exception):
+    """Too many reset or verification emails asked for this address or from this IP (Phase 11)."""
+
+
 class AddressNotFound(Exception):
     """No such address in this user's address book."""
 
@@ -84,6 +88,13 @@ def send_verification(*, user: User, base_url: str) -> None:
     token = make_verification_token(user)
     url = _absolute(base_url, reverse("accounts:verify_email", kwargs={"token": token}))
     notifications.send_email(to=user.email, template="verify_email", context={"url": url})
+
+
+def resend_verification(*, user: User, base_url: str, ip: str) -> None:
+    """The account page's "resend" button. Raises EmailRateLimited past 3 an hour (Phase 11)."""
+    if not ratelimit.allow_resend_verification(user_id=user.pk, ip=ip):
+        raise EmailRateLimited
+    send_verification(user=user, base_url=base_url)
 
 
 @transaction.atomic
@@ -133,6 +144,15 @@ def password_was_reset(*, user: User) -> None:
 
 
 # --------------------------------------------------------------------------- password reset (ACC-4)
+
+
+def request_password_reset_limited(*, email: str, base_url: str, ip: str) -> None:
+    """The reset form: request_password_reset behind the Phase 11 limits (3 an hour per email,
+    10 per IP). Raises EmailRateLimited. Counts any email, registered or not, so being refused
+    says nothing about whether an account exists."""
+    if not ratelimit.allow_password_reset(email=normalize_email(email), ip=ip):
+        raise EmailRateLimited
+    request_password_reset(email=email, base_url=base_url)
 
 
 def request_password_reset(*, email: str, base_url: str) -> None:

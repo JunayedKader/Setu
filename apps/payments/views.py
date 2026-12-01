@@ -14,6 +14,7 @@ from apps.orders import selectors as orders_selectors
 from apps.payments import selectors, services
 from apps.payments.models import Payment
 from apps.payments.providers import UnknownProvider, get_provider
+from config import ratelimit
 
 
 def _payment_or_404(txn_id: str) -> selectors.PaymentInfo:
@@ -58,6 +59,7 @@ def payment_return(request: HttpRequest, txn_id: str) -> HttpResponse:
 
 
 @require_POST
+@ratelimit.checkout_limited  # shares checkout's budget: it starts a new payment too
 def retry(request: HttpRequest, txn_id: str) -> HttpResponse:
     """The return page's "Try again": a new payment attempt for the same order."""
     _payment_or_404(txn_id)
@@ -84,6 +86,7 @@ def _parse(request: HttpRequest) -> dict[str, Any]:
 
 @csrf_exempt  # called by the provider's servers, which have no CSRF token; signatures protect it
 @require_POST
+@ratelimit.webhook_limited  # 120 a minute per provider and IP; refused before any row is written
 def webhook(request: HttpRequest, provider: str) -> HttpResponse:
     try:
         get_provider(provider)  # unknown provider → 404 before looking at the body

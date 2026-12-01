@@ -304,7 +304,11 @@ def _apply(provider: str, verified: VerifiedEvent, stored: dict[str, Any]) -> We
 
 def _set_status(payment: Payment, status: str) -> None:
     payment.status = status
-    payment.save(update_fields=["status", "updated_at"])
+    fields = ["status", "updated_at"]
+    if status == Payment.Status.FAILED and payment.failed_at is None:
+        payment.failed_at = timezone.now()
+        fields.append("failed_at")
+    payment.save(update_fields=fields)
 
 
 # ---------------------------------------------------------------------------- refunds (PAY-8)

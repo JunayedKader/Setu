@@ -8,6 +8,8 @@ from pathlib import Path
 
 import environ
 
+from config.observability.logging import logging_config
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 env = environ.Env()
@@ -37,6 +39,8 @@ DJANGO_APPS = [
 ]
 THIRD_PARTY_APPS = [
     "rest_framework",
+    # Request latency and status metrics for /metrics (Phase 11): config/observability/metrics.py
+    "django_prometheus",
 ]
 LOCAL_APPS = [
     "apps.accounts",
@@ -52,7 +56,13 @@ LOCAL_APPS = [
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
 MIDDLEWARE = [
+    # Outermost: request ID in and out, and one access-log line per response (Phase 11).
+    "config.observability.middleware.RequestIdMiddleware",
+    # django-prometheus times everything between its Before (first) and After (last) halves.
+    "django_prometheus.middleware.PrometheusBeforeMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    # CSP and Permissions-Policy on every response (Phase 11). See config/security.py.
+    "config.security.SecurityHeadersMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -60,6 +70,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "django_prometheus.middleware.PrometheusAfterMiddleware",
 ]
 
 TEMPLATES = [
@@ -185,6 +196,10 @@ CELERY_RESULT_BACKEND = None  # tasks report via the DB, not a result backend
 CELERY_TIMEZONE = "UTC"
 CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+# Celery's default queue name, stated so /metrics knows which Redis list to measure.
+CELERY_TASK_DEFAULT_QUEUE = "celery"
+# Keep our LOGGING (JSON) for worker and task lines instead of Celery's own root handler.
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 CELERY_BEAT_SCHEDULE: dict[str, dict[str, object]] = {
     # INV-2 / INV-5: expire online orders unpaid after 15 min and cancel COD orders not
     # confirmed within 24 h, releasing their stock. Every minute, so stock comes back at most
@@ -211,9 +226,29 @@ REST_FRAMEWORK = {
 READINESS_TIMEOUT_SECONDS = env.float("READINESS_TIMEOUT_SECONDS", default=1.0)
 
 # --------------------------------------------------------------------------- logging
-LOGGING = {
-    "version": 1,
-    "disable_existing_loggers": False,
-    "handlers": {"console": {"class": "logging.StreamHandler"}},
-    "root": {"handlers": ["console"], "level": env.str("LOG_LEVEL", default="INFO")},
-}
+# One JSON object per line with the request ID and trace IDs (Phase 11, SPEC §4).
+# LOG_FORMAT=text gives plain lines instead, for reading logs by eye.
+LOG_FORMAT = env.str("LOG_FORMAT", default="json")
+LOGGING = logging_config(log_format=LOG_FORMAT, level=env.str("LOG_LEVEL", default="INFO"))
+
+# --------------------------------------------------------------------------- security headers
+# Hosts the browser may be redirected to after a form POST, besides our own (CSP form-action,
+# config/security.py): checkout sends the customer on to the payment provider's hosted page.
+# SSLCommerz sandbox and live; extend when another provider is added.
+CSP_FORM_ACTION_EXTRA: list[str] = env.list(
+    "CSP_FORM_ACTION_EXTRA",
+    default=["https://sandbox.sslcommerz.com", "https://securepay.sslcommerz.com"],
+)
+# Already Django's defaults, stated because Phase 11 relies on them: nosniff, same-origin
+# referrers, same-origin opener, X-Frame-Options DENY.
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "same-origin"
+SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
+X_FRAME_OPTIONS = "DENY"
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
+
+# --------------------------------------------------------------------------- metrics
+# The migrations gauges would query the database when the app starts; not needed.
+PROMETHEUS_EXPORT_MIGRATIONS = False

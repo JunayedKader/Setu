@@ -10,6 +10,9 @@
   <link rel="stylesheet" href="{% static 'css/components.css' %}">
   {% block extra_head %}{% endblock %}
   {# htmx 2.0.11, served from our own static files (no CDN; fits the Phase 11 CSP). #}
+  {# includeIndicatorStyles off: htmx would inject an inline <style>, which the CSP blocks. components.css #}
+  {# has the indicator rules. allowEval off: nothing uses hx-on or js: filters, and the CSP forbids eval. #}
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false}'>
   <script src="{% static 'js/htmx.min.js' %}" defer></script>
   <script src="{% static 'js/setu.js' %}" defer></script>
 </head>

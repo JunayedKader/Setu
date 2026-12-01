@@ -30,6 +30,7 @@ from apps.orders.forms import (
 )
 from apps.orders.models import Order
 from apps.payments import services as payment_services
+from config import ratelimit
 
 UNVERIFIED_MESSAGE = "Please verify your email address before placing an order."
 STATE_KEY = "checkout"
@@ -241,6 +242,7 @@ def _cod_no_longer_available(request: HttpRequest, co: _Checkout) -> HttpRespons
 
 
 @require_http_methods(["GET", "POST"])
+@ratelimit.checkout_limited  # SPEC §4: 5 orders per 10 min per session/account, 30 per IP
 def review(request: HttpRequest) -> HttpResponse:
     co = _start(request, 3)
     if isinstance(co, HttpResponse):

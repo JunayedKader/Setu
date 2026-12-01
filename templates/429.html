@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Too many attempts · Setu{% endblock %}
+{% block content %}
+  <div class="error-page">
+    <p class="error-page__code">Error 429</p>
+    <h1>Too many attempts</h1>
+    <p class="text-muted">You've tried this several times in a short while. Please wait about {{ minutes }} minute{{ minutes|pluralize }}, then try again. Your cart is kept.</p>
+    <p><a class="btn btn--primary" href="{% url 'cart:detail' %}">Back to your cart</a></p>
+  </div>
+{% endblock %}

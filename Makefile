@@ -17,10 +17,10 @@ RUN     := $(COMPOSE) run --rm web
 
 # None of these targets are files; without .PHONY, a file called `test` would
 # stop `make test` from running.
-.PHONY: help up down logs test lint fmt migrate seed erd shell
+.PHONY: help up down logs test lint fmt audit migrate seed erd shell
 
 help: ## Show this help
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-13s %s\n", $$1, $$2}'
 
 # .env is created from the template on first run; it's gitignored, so real
 # secrets never get committed. Delete it to reset to the defaults.
@@ -45,6 +45,13 @@ lint: .env ## ruff check, ruff format --check, mypy
 
 fmt: .env ## Auto-fix lint issues and format code
 	$(RUN) sh -c "ruff check --fix . && ruff format ."
+
+# Known-vulnerability check of every locked dependency (Phase 11), the same as CI's
+# pip-audit job: uv exports the exact locked versions with hashes, and a pinned
+# pip-audit runs in a throwaway environment (uvx), so it's not a project dependency.
+PIP_AUDIT := pip-audit@2.10.1
+audit: .env ## Check locked dependencies for known vulnerabilities (pip-audit)
+	$(RUN) sh -c "uv export --frozen --all-groups --no-emit-project --format requirements-txt -o /tmp/requirements-audit.txt && uvx $(PIP_AUDIT) --strict --disable-pip --require-hashes -r /tmp/requirements-audit.txt --progress-spinner off"
 
 migrate: .env ## Apply database migrations
 	$(RUN) python manage.py migrate

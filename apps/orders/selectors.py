@@ -173,6 +173,18 @@ def review_count() -> int:
     return Order.objects.filter(needs_review=True).count()
 
 
+def order_counts_by_payment_method() -> dict[str, int]:
+    """Every order ever placed, by payment method (the `setu_orders_created_total` metric).
+
+    Orders are never deleted, so the count only grows, as a Prometheus counter must.
+    """
+    rows = Order.objects.values("payment_method").annotate(n=Count("pk")).order_by()
+    counts = {method: 0 for method in Order.PaymentMethod.values}
+    for row in rows:
+        counts[row["payment_method"]] = row["n"]
+    return counts
+
+
 # ---------------------------------------------------------------------------- sales (ADM-3)
 # Owner decision (2026-12-01): a sale is an order whose money is taken or committed: paid
 # online, or a confirmed COD order, and every later step up to delivery. Pending, expired,

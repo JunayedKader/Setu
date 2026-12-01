@@ -130,6 +130,27 @@ class TestHandleWebhook:
 
         assert _status(payment) == ("succeeded", "paid")
 
+    def test_failure_records_when_and_keeps_it_after_a_later_success(
+        self, payment: Payment
+    ) -> None:
+        # Phase 11: failed_at feeds setu_payment_failures_total, which must never go down.
+        _handle(_payload(payment, status="failed"))
+        payment.refresh_from_db()
+        first = payment.failed_at
+        assert first is not None
+
+        _handle(_payload(payment, event_id="evt-2"))
+
+        payment.refresh_from_db()
+        assert payment.status == "succeeded"
+        assert payment.failed_at == first
+
+    def test_success_leaves_failed_at_empty(self, payment: Payment) -> None:
+        _handle(_payload(payment))
+
+        payment.refresh_from_db()
+        assert payment.failed_at is None
+
     def test_failure_never_undoes_a_success(self, payment: Payment) -> None:
         _handle(_payload(payment))
 

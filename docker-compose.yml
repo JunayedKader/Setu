@@ -48,15 +48,18 @@ services:
   # ---------------------------------------------------------------------------
   # Django served by Gunicorn. --reload restarts workers when a .py file changes.
   # Not published to the host: traffic comes in through nginx, as in production.
+  # Bind address, workers, timeouts, graceful shutdown and logging come from
+  # gunicorn.conf.py (Phase 11), which Gunicorn reads from /app by itself.
   # ---------------------------------------------------------------------------
   web:
     <<: *app
-    command: >
-      gunicorn config.wsgi:application
-      --bind 0.0.0.0:8000
-      --workers 2
-      --reload
-      --access-logfile -
+    command: gunicorn config.wsgi:application --reload
+    environment:
+      OTEL_SERVICE_NAME: setu-web   # trace service name (only used when tracing is on)
+    # Graceful shutdown (Phase 11): `docker compose stop` sends SIGTERM; Gunicorn
+    # stops accepting, lets running requests finish for up to graceful_timeout
+    # (30 s), then exits. Docker's default 10 s would SIGKILL it first.
+    stop_grace_period: 35s
     # The image's HEALTHCHECK (GET /healthz) applies; `--wait` waits for it.
 
   # ---------------------------------------------------------------------------
@@ -65,6 +68,13 @@ services:
   worker:
     <<: *app
     command: celery -A config worker --loglevel=info
+    environment:
+      OTEL_SERVICE_NAME: setu-worker
+    # Graceful shutdown (Phase 11): on SIGTERM Celery does a "warm shutdown":
+    # it takes no new tasks and finishes the running ones (emails and provider
+    # calls time out after 10 s each). A task killed anyway isn't lost:
+    # acks_late leaves it in Redis to be delivered again.
+    stop_grace_period: 60s
     healthcheck:
       # Override the image's HTTP check: a worker serves no HTTP. `inspect ping`
       # asks the worker through the broker whether it is alive.
@@ -212,6 +222,27 @@ services:
       interval: 10s
       timeout: 3s
       retries: 3
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # OPTIONAL: Jaeger, to look at OpenTelemetry traces locally (Phase 11).
+  # Off by default (profile). To use it:
+  #   docker compose --profile tracing up -d jaeger
+  #   set OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 in .env, then `make up`
+  #   open http://localhost:16686 and pick service setu-web or setu-worker
+  # All-in-one = collector + in-memory storage + UI in one process: traces are
+  # lost when it restarts, which is fine for looking at one checkout.
+  # Phase 16 replaces it with Tempo + Grafana on k3s; the app only knows
+  # "OTLP over HTTP", so nothing in the app changes.
+  # Alternative not taken: printing spans to the console (unreadable at scale).
+  # ---------------------------------------------------------------------------
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    profiles: ["tracing"]
+    user: "10001:10001"   # the image's own non-root user, stated explicitly
+    ports:
+      - "127.0.0.1:16686:16686"   # web UI, loopback only
+      # OTLP/HTTP (4318) stays on the Compose network: only web/worker send to it.
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------

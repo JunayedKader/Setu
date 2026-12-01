@@ -79,4 +79,8 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
 # Default process: Gunicorn, the same server production uses. Compose adds
 # --reload for development. Alternative not taken: `manage.py runserver` — it
 # auto-reloads too, but then dev would run a different server than prod.
-CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "2", "--access-logfile", "-"]
+# Bind address, workers, graceful shutdown and logging: gunicorn.conf.py
+# (Phase 11), read from the working directory. Exec form (a JSON list), so
+# Gunicorn is PID 1 and receives SIGTERM itself; a shell in between would
+# swallow it and Docker would SIGKILL after the grace period.
+CMD ["gunicorn", "config.wsgi:application"]
