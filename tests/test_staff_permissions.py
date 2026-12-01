@@ -310,6 +310,7 @@ CATALOG_ACTIONS = [
     "/staff/catalog/products/{p}/",
     "/staff/catalog/products/{p}/deactivate/",
     "/staff/catalog/products/{p}/activate/",
+    "/staff/catalog/products/{p}/delete/",
     "/staff/catalog/products/{p}/variants/new/",
     "/staff/catalog/products/{p}/photos/",
     "/staff/catalog/variants/{v}/",

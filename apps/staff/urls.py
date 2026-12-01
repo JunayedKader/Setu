@@ -25,6 +25,11 @@ catalog_urls = [
         name="product_active",
     ),
     path(
+        "catalog/products/<int:product_id>/delete/",
+        catalog.product_delete,
+        name="product_delete",
+    ),
+    path(
         "catalog/products/<int:product_id>/variants/new/",
         catalog.variant_create,
         name="variant_create",

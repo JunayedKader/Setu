@@ -92,6 +92,13 @@
             <button class="btn" type="submit">Reactivate product</button>
           {% endif %}
         </form>
+        {% if user.is_admin %}
+          {# ADM-5: Admin only, and only a product that was never ordered. #}
+          <div class="stack-sm" data-admin-delete>
+            <a class="btn btn--link btn--danger-text" href="{% url 'staff:product_delete' product.pk %}">Delete product…</a>
+            <p class="field__help">Admins only. Only a product that was never ordered can be deleted.</p>
+          </div>
+        {% endif %}
       </div>
     </aside>
   </div>

@@ -107,6 +107,31 @@ def _give_back(order_id: int, status: str) -> int:
     return released
 
 
+def delete_adjustments(*, variant_ids: Sequence[int]) -> list[dict[str, object]]:
+    """Remove the stock-adjustment history of variants that are being deleted (ADM-5: an Admin
+    deletes a never-ordered product). Returns a copy of every removed row, oldest first, for the
+    staff action log, so the INV-4 history isn't lost. Never changes Variant.stock.
+
+    Call only inside the transaction that deletes the variants: if that's refused, the rows
+    come back with the rollback.
+    """
+    rows = StockAdjustment.objects.filter(variant_id__in=list(variant_ids)).order_by(
+        "created_at", "pk"
+    )
+    removed: list[dict[str, object]] = [
+        {
+            "variant_id": a.variant_id,
+            "delta": a.delta,
+            "reason": a.reason,
+            "actor": a.actor,
+            "created_at": a.created_at.isoformat(),
+        }
+        for a in rows
+    ]
+    rows.delete()
+    return removed
+
+
 def adjust_stock(*, variant_id: int, delta: int, reason: str, actor: str) -> None:
     """Change stock by `delta` and log who, how much and why (INV-4)."""
     if delta == 0:

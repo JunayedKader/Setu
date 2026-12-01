@@ -27,10 +27,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 - Photo checks (website and admin): JPEG, PNG or WebP by content, at most 5 MB and 40 million pixels.
 - `catalog.tasks.delete_files`: a replaced or deleted photo's original and thumbnail are removed from storage
   after commit.
+- Admins (not Staff) can delete a product that was never ordered, from a confirmation page
+  (`/staff/catalog/products/<id>/delete/`) that lists what will go. Its variants, photos (and files), cart
+  lines and stock adjustments go with it. The action log keeps the SKUs, the file names and a copy of every
+  removed stock adjustment. An ordered product is refused: deactivate it instead. SPEC ADM-5 updated (v0.5).
 - "Products" and "Categories" tabs in the staff navigation.
 - Tests: the ADM-5 done-when from start to finish, inactive variants everywhere customers look, every page and
-  refusal, file cleanup (including no cleanup on rollback), and a role × page matrix for every new URL. 189 new
-  tests (1153 total).
+  refusal, file cleanup (including no cleanup on rollback), and a role × page matrix for every new URL, and the
+  admin-only product delete. 207 new tests (1171 total).
 
 #### Changed
 - Customers no longer see a product with no active variant (or no variants at all): it's left out of the list

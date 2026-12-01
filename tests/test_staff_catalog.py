@@ -385,7 +385,7 @@ class TestProducts:
     def test_unknown_action_is_404(self, staff: Client) -> None:
         product = f.ProductFactory.create()
 
-        assert staff.post(f"/staff/catalog/products/{product.pk}/delete/").status_code == 404
+        assert staff.post(f"/staff/catalog/products/{product.pk}/remove/").status_code == 404
 
 
 # ---------------------------------------------------------------------------- variants

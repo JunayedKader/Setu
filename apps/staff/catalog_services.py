@@ -142,6 +142,28 @@ def set_product_active(*, who: Who, product_id: int, name: str, active: bool) ->
     return changed
 
 
+def delete_product(*, who: Who, product_id: int) -> str:
+    """Admin only (the view checks the role). The log entry keeps what the delete removed,
+    including a copy of the stock-adjustment history (INV-4). Raises ProductInUse with
+    nothing changed if the product was ever ordered. Returns the product's name."""
+    with transaction.atomic():
+        deleted = catalog_services.delete_product(product_id=product_id)
+        log_action(
+            who=who,
+            action="catalog.product.delete",
+            object_type=PRODUCT,
+            object_id=product_id,
+            object_repr=deleted.name,
+            detail={
+                "slug": deleted.slug,
+                "skus": deleted.skus,
+                "files": deleted.files,
+                "stock_adjustments": deleted.stock_adjustments,
+            },
+        )
+    return deleted.name
+
+
 # ---------------------------------------------------------------------------- variants
 def create_variant(
     *,

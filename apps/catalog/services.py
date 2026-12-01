@@ -24,6 +24,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from apps.catalog import seed_data, tasks
 from apps.catalog.models import Category, Product, ProductImage, Variant
+from apps.inventory import selectors as inventory_selectors
 from apps.inventory import services as inventory_services
 
 DEMO_SKU = "SETU-DEMO-001"
@@ -137,7 +138,7 @@ def update_product(
 
 @transaction.atomic
 def set_product_active(*, product_id: int, active: bool) -> bool:
-    """Deactivate or reactivate a product (never deleted, ADM-5). False if it already was.
+    """Deactivate or reactivate a product (ADM-5). False if it already was.
     Customers' carts drop an inactive product's lines on their next view ("no longer
     available"), and it can't be ordered."""
     updated = (
@@ -148,6 +149,78 @@ def set_product_active(*, product_id: int, active: bool) -> bool:
     if not updated and not Product.objects.filter(pk=product_id).exists():
         raise Product.DoesNotExist(f"Product {product_id} does not exist")
     return updated == 1
+
+
+class ProductInUse(Exception):
+    """The product can't be deleted: one of its variants was ordered or reserved by an order.
+    Order history keeps pointing at it, so it can only be deactivated."""
+
+
+@dataclass(frozen=True)
+class DeletedProduct:
+    """What a product delete removed, for the staff action log."""
+
+    name: str
+    slug: str
+    skus: list[str]
+    files: list[str]  # photo originals and thumbnails, removed from storage after commit
+    stock_adjustments: list[dict[str, object]]  # copies of the removed INV-4 rows
+
+
+@dataclass(frozen=True)
+class DeletePreview:
+    variant_count: int
+    photo_count: int
+    stock_adjustment_count: int
+
+
+def delete_preview(*, product_id: int) -> DeletePreview:
+    """What deleting this product would remove (shown on the confirmation page)."""
+    variant_ids = list(Variant.objects.filter(product_id=product_id).values_list("pk", flat=True))
+    return DeletePreview(
+        variant_count=len(variant_ids),
+        photo_count=ProductImage.objects.filter(product_id=product_id).count(),
+        stock_adjustment_count=inventory_selectors.adjustment_count(variant_ids),
+    )
+
+
+@transaction.atomic
+def delete_product(*, product_id: int) -> DeletedProduct:
+    """Delete a product that was never ordered (ADM-5, Admin only: the caller checks the role).
+
+    Removes its variants, photos (files after commit, catalog.receivers), cart lines and stock
+    adjustments. Raises ProductInUse, with nothing changed, if any variant is referenced by an
+    order line or a stock reservation (both PROTECT), or Product.DoesNotExist.
+
+    The variant rows are locked first. A checkout that reaches them later waits, then finds
+    them gone and fails as "unavailable"; one that got there first commits its order, and this
+    delete then sees the order line and refuses.
+    """
+    product = Product.objects.select_for_update().defer("search_vector").get(pk=product_id)
+    variants = list(
+        Variant.objects.select_for_update().filter(product_id=product_id).order_by("pk")
+    )
+    files = [
+        name
+        for pair in ProductImage.objects.filter(product_id=product_id).values_list(
+            "image", "thumbnail"
+        )
+        for name in pair
+        if name
+    ]
+    removed = inventory_services.delete_adjustments(variant_ids=[v.pk for v in variants])
+    try:
+        Variant.objects.filter(pk__in=[v.pk for v in variants]).delete()
+        product.delete()  # photos cascade; their files go after commit
+    except ProtectedError as exc:
+        raise ProductInUse(product.name) from exc  # the rollback restores the adjustments
+    return DeletedProduct(
+        name=product.name,
+        slug=product.slug,
+        skus=[v.sku for v in variants],
+        files=files,
+        stock_adjustments=removed,
+    )
 
 
 # ----------------------------------------------------------------------- variants (CAT-3, ADM-5)

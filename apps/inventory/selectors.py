@@ -28,6 +28,10 @@ def reservation_expired(*, order_id: int, now: datetime) -> bool:
     ).exists()
 
 
+def adjustment_count(variant_ids: list[int]) -> int:
+    return StockAdjustment.objects.filter(variant_id__in=variant_ids).count()
+
+
 ADJUSTMENTS_SHOWN = 20
 
 

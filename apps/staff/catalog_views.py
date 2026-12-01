@@ -6,10 +6,11 @@ inventory service and logs the StaffAction in the same transaction) → redirect
 Every write is a POST. Nothing is deleted here except an empty category and a photo.
 """
 
+from functools import wraps
 from typing import Any, Literal
 
 from django.contrib import messages
-from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
@@ -247,6 +248,46 @@ def product_active(
             request, "Product deactivated. Customers can't see or order it; orders keep their copy."
         )
     return redirect("staff:product_detail", product_id=product.pk)
+
+
+def admin_required(view: Any) -> Any:
+    """Staff pages that only an Admin may use (logged-in staff get 403)."""
+
+    @wraps(view)
+    @staff_required
+    def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        if not getattr(request.user, "is_admin", False):
+            raise PermissionDenied
+        return view(request, *args, **kwargs)
+
+    return wrapper
+
+
+@require_http_methods(["GET", "POST"])
+@admin_required
+def product_delete(request: HttpRequest, product_id: int) -> HttpResponse:
+    """GET: what will be removed, and a confirm button. POST: delete it (ADM-5, Admin only,
+    never-ordered products only; anything else is deactivated instead)."""
+    product = _found(catalog_selectors.staff_product(product_id))
+    if request.method == "POST":
+        try:
+            name = services.delete_product(who=_who(request), product_id=product.pk)
+        except ObjectDoesNotExist as exc:
+            raise Http404("No such product") from exc
+        except catalog_services.ProductInUse:
+            messages.error(
+                request,
+                "Not deleted: this product has been ordered, and order history needs it. "
+                "Deactivate it instead.",
+            )
+            return redirect("staff:product_detail", product_id=product.pk)
+        messages.success(request, f"Product “{name}” deleted.")
+        return redirect("staff:product_list")
+    return render(
+        request,
+        "staff/catalog/product_delete.html",
+        {"product": product, "preview": catalog_services.delete_preview(product_id=product.pk)},
+    )
 
 
 # ---------------------------------------------------------------------------- variants
