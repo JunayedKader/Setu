@@ -33,6 +33,11 @@ graceful_timeout = int(os.environ.get("GUNICORN_GRACEFUL_TIMEOUT", "30"))
 # would be ideal, the default 2 s is fine behind a proxy that reconnects.
 keepalive = 5
 
+# No control socket. Gunicorn 25.1+ opens one for its `gunicornc` admin tool, in
+# $XDG_RUNTIME_DIR or ~/.gunicorn/. The prod user has no home directory and the root filesystem
+# is read-only, so creating it would fail; nothing in Setu uses gunicornc.
+control_socket_disable = True
+
 # ---------------------------------------------------------------- logging
 # No access log here: config/observability/middleware.py logs every request with its request
 # ID, status and duration; Gunicorn's line can't carry the ID. Errors and lifecycle lines
