@@ -170,7 +170,11 @@ jobs:
           # Layer cache in GitHub's cache. `publish` reads the same cache, so its
           # build reuses these exact layers instead of building new ones.
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # ignore-error: the cache only saves time. If GitHub refuses the
+          # write (seen on PR #17: "cache write denied: token has no writable
+          # scopes"), the image is still built and tested; the next run just
+          # builds more layers itself.
+          cache-to: type=gha,mode=max,ignore-error=true
 
       - name: Smoke-run web and worker, locked down
         # Prod settings need these and have no defaults. Dummy values; the
