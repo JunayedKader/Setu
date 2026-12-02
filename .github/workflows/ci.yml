@@ -21,9 +21,14 @@ on:
 permissions:
   contents: read
 
-# A new push to the same branch/PR cancels the run in progress.
+# On a PR, a new push cancels the run in progress: its result no longer
+# matters. On main, never: every merge must finish and publish its own image.
+# So PR runs share one group per PR, and every other run gets a group of its
+# own (the run ID). Alternative not taken: one group for main without
+# cancelling. GitHub keeps only ONE waiting run per group, so a third quick
+# merge would still drop the second one's run.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
