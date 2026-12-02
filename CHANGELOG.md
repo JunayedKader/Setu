@@ -30,6 +30,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 - Gunicorn's control socket is turned off (`gunicorn.conf.py`): it needs a writable home directory and nothing
   uses it.
 
+#### Fixed
+- The GHCR package is linked to the repo: `publish` also sets `org.opencontainers.image.source` (and `revision`)
+  as annotations on the image index, where GHCR looks for them once SBOM and provenance are attached.
+
 ### Phase 11 — App hardening
 
 #### Added
