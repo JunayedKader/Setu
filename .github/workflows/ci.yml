@@ -1,12 +1,14 @@
 # =============================================================================
 # CI — runs on every pull request and every push to main.
 #
-#   lint ──► test ──► build          gitleaks, pip-audit (in parallel)
+#   lint ──► test ──► image ──► publish        gitleaks, pip-audit (in parallel)
+#                     │          └ main only: push ghcr.io/<owner>/setu:<git SHA>
+#                     └ build prod image → smoke-run it locked down → Trivy gate
 #
 # Supply-chain rule: every third-party action is pinned to a full commit SHA,
 # with the human-readable version in a comment. A tag like `v4` can be moved
 # to malicious code by whoever controls the repo; a SHA can't. Dependabot
-# (Phase 12) will bump the SHAs.
+# (.github/dependabot.yml) bumps the SHAs.
 # =============================================================================
 name: ci
 
@@ -115,26 +117,209 @@ jobs:
         run: uv run python manage.py check --deploy --fail-level WARNING
 
   # ---------------------------------------------------------------------------
-  # Build: prove the Dockerfile builds. Nothing is pushed yet — Phase 12 adds
-  # Trivy scanning, an SBOM and pushing SHA-tagged images to GHCR.
+  # Image (Phase 12): build the PRODUCTION image, run it the way Kubernetes
+  # will, and scan it. Runs on every PR and every push to main; pushes nothing.
+  #
+  # The smoke run uses the same lockdown as Phase 14's pods: read-only root
+  # filesystem, a RAM /tmp, no Linux capabilities, no privilege escalation.
+  # It talks to real Postgres and Redis (service containers, like `test`).
   # ---------------------------------------------------------------------------
-  build:
+  image:
     needs: test
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16.16-trixie
+        env:
+          POSTGRES_DB: setu
+          POSTGRES_USER: setu
+          POSTGRES_PASSWORD: setu-ci-password   # throwaway CI database
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U setu -d setu"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7.4.12-bookworm
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      IMAGE: setu-ci:${{ github.sha }}   # local name only; `publish` names the real one
+      # Trivy by version AND digest (same rule as the Dockerfile's base image).
+      TRIVY: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build image (no push)
+
+      - name: Build the prod image (load into Docker, no push)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          target: prod
+          load: true          # into the runner's Docker, so the next steps can run it
           push: false
-          # Tag with the commit SHA: every build is traceable to its source.
-          tags: setu:${{ github.sha }}
-          # Reuse layers between runs through GitHub's cache.
+          provenance: false   # attestations are added by `publish`, on the pushed image
+          tags: ${{ env.IMAGE }}
+          # Layer cache in GitHub's cache. `publish` reads the same cache, so its
+          # build reuses these exact layers instead of building new ones.
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Smoke-run web and worker, locked down
+        # Prod settings need these and have no defaults. Dummy values; the
+        # database and Redis are the throwaway service containers above.
+        # --network host: the containers reach the services on localhost, as
+        # the `test` job does. `-e NAME` (no value) passes the step's variable.
+        env:
+          DJANGO_SECRET_KEY: ci-only-dummy-key-not-a-secret-ci-only-dummy-key-not-a-secret
+          DATABASE_URL: postgres://setu:setu-ci-password@localhost:5432/setu
+          REDIS_URL: redis://localhost:6379/0
+          DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+          TRUSTED_PROXY_COUNT: "1"
+          ONLINE_PAYMENT_PROVIDER: fake
+          FAKE_PAYMENT_WEBHOOK_SECRET: ci-dummy
+          SITE_URL: https://shop.example.com
+          S3_ENDPOINT_URL: http://localhost:8333
+          S3_ACCESS_KEY: ci-dummy
+          S3_SECRET_KEY: ci-dummy
+          MEDIA_DOMAIN: shop.example.com/media
+        run: |
+          # Bash arrays: each flag stays one argument, with no word-splitting surprises.
+          LOCK=(--network host --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges)
+          ENVS=()
+          for v in DJANGO_SECRET_KEY DATABASE_URL REDIS_URL DJANGO_ALLOWED_HOSTS TRUSTED_PROXY_COUNT \
+                   ONLINE_PAYMENT_PROVIDER FAKE_PAYMENT_WEBHOOK_SECRET SITE_URL \
+                   S3_ENDPOINT_URL S3_ACCESS_KEY S3_SECRET_KEY MEDIA_DOMAIN; do
+            ENVS+=(-e "$v")
+          done
+
+          echo "::group::migrate"
+          docker run --rm "${LOCK[@]}" "${ENVS[@]}" "$IMAGE" python manage.py migrate --noinput
+          echo "::endgroup::"
+
+          docker run -d --name web "${LOCK[@]}" "${ENVS[@]}" "$IMAGE"
+          docker run -d --name worker "${LOCK[@]}" "${ENVS[@]}" "$IMAGE" celery -A config worker --loglevel=info
+
+          # Wait up to 60 s for /readyz (database + Redis reachable).
+          for _ in $(seq 30); do
+            curl -fsS http://127.0.0.1:8000/readyz && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8000/readyz
+
+          # The home page renders: templates, the DB and the static manifest
+          # all work. The header says "this came in over HTTPS" (as the
+          # gateway will), so prod's SSL redirect doesn't answer with a 301.
+          curl -fsS -o home.html -H "X-Forwarded-Proto: https" http://127.0.0.1:8000/
+          # A static file from that page is served by WhiteNoise: proves
+          # collectstatic ran in the build.
+          css=$(grep -oE '/static/[^"]+\.css' home.html | head -1)
+          echo "static file: $css"
+          curl -fsS -o /dev/null -H "X-Forwarded-Proto: https" "http://127.0.0.1:8000$css"
+
+          # The worker connected to the broker and is ready.
+          for _ in $(seq 15); do
+            docker logs worker 2>&1 | grep -q "ready" && break
+            sleep 2
+          done
+          docker logs worker 2>&1 | grep "ready"
+
+      - name: Container logs (on failure)
+        if: failure()
+        run: docker logs web || true; docker logs worker || true
+
+      - name: Trivy gate — fail on a CRITICAL vulnerability that has a fix
+        # The image is exported to a tar file and Trivy gets only that file,
+        # read-only. Alternative not taken: mounting the Docker socket, which
+        # would give the scanner control of Docker on the runner.
+        # --ignore-unfixed: a finding with no fixed version yet can't be acted
+        # on, so it would block every merge for nothing. Those are still listed
+        # in the report below. To accept a fixable one for a while, add its ID
+        # to .trivyignore with a comment (owner approval).
+        run: |
+          mkdir -p scan
+          docker save "$IMAGE" -o scan/image.tar
+          docker run --rm -v "$PWD/scan:/scan:ro" -v "$PWD/.trivyignore:/.trivyignore:ro" "$TRIVY" \
+            image --input /scan/image.tar --scanners vuln --ignorefile /.trivyignore \
+            --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress
+
+      - name: Trivy report — HIGH and CRITICAL, fixed or not (does not fail)
+        if: always()
+        run: |
+          test -f scan/image.tar || exit 0
+          docker run --rm -v "$PWD/scan:/scan:ro" "$TRIVY" \
+            image --input /scan/image.tar --scanners vuln \
+            --severity HIGH,CRITICAL --exit-code 0 --no-progress
+
+  # ---------------------------------------------------------------------------
+  # Publish (Phase 12): push the scanned image to GitHub Container Registry.
+  # Only for a push to main (a merged PR), never for a PR.
+  #
+  #   Tag = the full git commit SHA, and nothing else. No `latest`, no short
+  #   SHA: one tag that says exactly which code is inside. GHCR can't lock a
+  #   tag, so this job refuses to overwrite one that already exists: tags are
+  #   immutable by rule.
+  #
+  #   SBOM + provenance: BuildKit attaches them to the image in the registry
+  #   (as "attestations"). SBOM = the list of every package in the image;
+  #   provenance = how, where and from which commit it was built. Phase 17's
+  #   signature checks read them from there.
+  #
+  # Its own job so that only this job gets `packages: write`; lint, test and
+  # the PR builds never hold a token that can push.
+  # ---------------------------------------------------------------------------
+  publish:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Image name (registry paths must be lowercase)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}" >> "$GITHUB_ENV"
+
+      - name: Log in to GHCR with this run's own short-lived token
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Refuse to overwrite an existing tag
+        run: |
+          if docker buildx imagetools inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "::error::$IMAGE already exists. Tags are immutable; build a new commit instead."
+            exit 1
+          fi
+
+      - name: Build from the cache and push, with SBOM and provenance
+        # Same commit, same Dockerfile, same cache as the `image` job, so every
+        # layer comes from the cache: the pushed image is the one that was
+        # smoke-tested and scanned.
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: prod
+          push: true
+          tags: ${{ env.IMAGE }}
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Show what was pushed
+        run: |
+          docker buildx imagetools inspect "$IMAGE"
+          echo "### Pushed \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
   # pip-audit (Phase 11): fail if any locked Python dependency, dev tools
