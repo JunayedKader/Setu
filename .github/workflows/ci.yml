@@ -21,9 +21,14 @@ on:
 permissions:
   contents: read
 
-# A new push to the same branch/PR cancels the run in progress.
+# On a PR, a new push cancels the run in progress: its result no longer
+# matters. On main, never: every merge must finish and publish its own image.
+# So PR runs share one group per PR, and every other run gets a group of its
+# own (the run ID). Alternative not taken: one group for main without
+# cancelling. GitHub keeps only ONE waiting run per group, so a third quick
+# merge would still drop the second one's run.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -165,7 +170,11 @@ jobs:
           # Layer cache in GitHub's cache. `publish` reads the same cache, so its
           # build reuses these exact layers instead of building new ones.
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # ignore-error: the cache only saves time. If GitHub refuses the
+          # write (seen on PR #17: "cache write denied: token has no writable
+          # scopes"), the image is still built and tested; the next run just
+          # builds more layers itself.
+          cache-to: type=gha,mode=max,ignore-error=true
 
       - name: Smoke-run web and worker, locked down
         # Prod settings need these and have no defaults. Dummy values; the
