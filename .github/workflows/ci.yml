@@ -312,9 +312,17 @@ jobs:
           sbom: true
           provenance: mode=max
           cache-from: type=gha
+          # Labels sit on the image's config: `docker inspect` shows them.
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+          # The same keys as annotations on the INDEX. With sbom/provenance on,
+          # the tag points to an index (image + attestations), and GHCR reads
+          # `source` from there to link the package to this repo. Without it the
+          # package lands under the account only, unlinked and private.
+          annotations: |
+            index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            index:org.opencontainers.image.revision=${{ github.sha }}
 
       - name: Show what was pushed
         run: |
