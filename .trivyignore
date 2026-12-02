@@ -1,0 +1,11 @@
+# Vulnerabilities the Trivy gate in CI may skip (Phase 12).
+#
+# The gate fails on any CRITICAL vulnerability that has a fixed version. If one
+# can't be fixed right away (the fix breaks something, or the vulnerable code
+# path isn't used), list its ID here with a reason, an expiry date and the
+# owner's approval, so the exception is reviewed in a PR like any other change:
+#
+#   # 2026-12-02, approved by owner, until 2027-01-15: libfoo only used at build time
+#   CVE-2026-12345
+#
+# Empty on purpose: nothing is skipped today.

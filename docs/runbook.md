@@ -48,6 +48,39 @@ the first case. Take a backup before any deploy with migrations: `make backup`.
 
 ---
 
+## Production images (Phase 12)
+
+Every merge to `main` pushes one image: `ghcr.io/junayedkader/setu:<full git SHA>`. There is no `latest`, and a tag
+is never overwritten (CI refuses), so a tag always means the same bytes. Compose still builds its own `dev`
+image; the pushed image is what Kubernetes runs from Phase 14.
+
+```bash
+# Which code is in an image? The tag is the commit.
+git show --stat <sha>
+
+# Everything recorded about a pushed image: digest, platforms, SBOM and provenance attestations
+docker buildx imagetools inspect ghcr.io/junayedkader/setu:<sha>
+docker buildx imagetools inspect ghcr.io/junayedkader/setu:<sha> --format '{{ json .SBOM }}' | head -c 600
+
+# The same build and the same Trivy gate as CI, locally
+make image                           # → setu:prod-local
+make scan                            # HIGH/CRITICAL report, then fail on a fixable CRITICAL
+```
+
+- **Rolling back** to an earlier release means running an earlier SHA tag. Nothing has to be rebuilt.
+- **CI's `image` job fails on Trivy:** a CRITICAL vulnerability with a fix. Usually the fix is a newer base image
+  (wait for or merge Dependabot's digest bump) or a newer package (`uv lock --upgrade-package <name>`). If it really
+  can't be fixed yet, add its ID to `.trivyignore` with a reason and an expiry date, in a PR.
+- **CI's `publish` job fails with "already exists":** that SHA was pushed before (for example, a re-run of an old
+  workflow). By design. Make a new commit.
+- **Running the image by hand:** it runs as UID 10001 with prod settings and expects a read-only root filesystem
+  with a writable `/tmp` (Gunicorn's Prometheus files):
+  `docker run --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --env-file <file> <image>`.
+  Without `/tmp` it stops at start with `Read-only file system: '/tmp/setu-prometheus'`. Prod settings refuse to
+  start if a required variable is missing (`KeyError` / `ImproperlyConfigured` naming it).
+
+---
+
 ## Backups
 
 - **What:** the whole Postgres database, every day (`backup` service, `deploy/docker/backup/backup.sh`).

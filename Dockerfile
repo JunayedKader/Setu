@@ -1,35 +1,43 @@
 # =============================================================================
-# Setu — DEVELOPMENT image (Phase 0)
+# Setu — one Dockerfile, two images (Phase 12)
 #
-# One stage, dev dependencies included, source code bind-mounted by Compose.
-# Phase 12 replaces this with a multi-stage production build: small runtime
-# image, no dev deps, read-only filesystem, base image pinned by digest.
+#   uv ──┐
+#   base ┼─► builder ──(venv + code + static)──► prod   ← CI builds, scans, pushes
+#        └─► dev                                         ← Compose (`target: dev`)
+#
+# Multi-stage build: every FROM starts a fresh, empty stage. The final image
+# holds ONLY the layers of the stage you build; anything from another stage
+# crosses over only through an explicit `COPY --from=…`. So build tools (uv,
+# its cache) and dev tools (pytest, ruff, mypy) never reach production.
+#
+# `docker build .` with no --target builds the LAST stage, which is `prod`:
+# the safe default. Compose asks for `dev`.
+# Alternative not taken: a separate Dockerfile.dev — two files would duplicate
+# the base setup and slowly drift apart.
 # =============================================================================
 
 # -----------------------------------------------------------------------------
-# uv binary source. Copying the static binary from Astral's image is faster and
-# more reproducible than `pip install uv` or a curl | sh installer.
-# Pinned to an exact version: a floating tag would change builds silently.
+# Image pins: tag for humans, digest for machines.
+#   A tag (3.12.16-slim-trixie) is a name the publisher can move to different
+#   content. A digest (sha256:…) is the fingerprint of the content itself, so
+#   it can never change. With both, Docker uses the digest and the tag is just
+#   a readable label. Dependabot bumps both together (Step 6).
 # -----------------------------------------------------------------------------
-FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
 
 # -----------------------------------------------------------------------------
-# Base: official Python, "slim" variant on Debian trixie.
-#   - slim (~45 MB) instead of the full image (~400 MB): no compilers needed,
-#     because psycopg ships as a binary wheel.
-#   - Debian rather than Alpine: Alpine's musl libc breaks many Python wheels
-#     and makes builds slower.
-#   - Exact patch tag (3.12.16), never `3.12` or `latest`.
+# base: what EVERY stage shares — Python and the environment variables.
+#   slim (Debian trixie): small, glibc (Python wheels just work). Alternatives
+#   not taken: Alpine (musl breaks many wheels), distroless (ships Debian's
+#   Python version, not ours), Chainguard (pinned versions are paid).
 # -----------------------------------------------------------------------------
-FROM python:3.12.16-slim-trixie
+FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
 
-# PYTHONDONTWRITEBYTECODE: no .pyc files littering the bind-mounted source.
-# PYTHONUNBUFFERED: logs reach `docker compose logs` immediately.
-# UV_PROJECT_ENVIRONMENT: put the virtualenv in /opt/venv, OUTSIDE /app. Compose
-#   mounts the source over /app, which would otherwise hide a /app/.venv.
-# UV_PYTHON_DOWNLOADS=never: use this image's Python; never fetch another one.
-# UV_LINK_MODE=copy: avoids hard-link warnings across filesystems.
-# PATH: so `python`, `gunicorn`, `celery`, `pytest` resolve to the venv.
+# PYTHONDONTWRITEBYTECODE: Python never tries to write .pyc files at runtime
+#   (prod's filesystem is read-only; the .pyc files are made at build time).
+# PYTHONUNBUFFERED: log lines leave the container immediately.
+# UV_PROJECT_ENVIRONMENT: the virtualenv lives in /opt/venv, outside /app.
+# PATH: `python`, `gunicorn`, `celery` resolve to the venv.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
@@ -37,50 +45,98 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_LINK_MODE=copy \
     PATH="/opt/venv/bin:${PATH}"
 
-COPY --from=uv /uv /uvx /usr/local/bin/
+WORKDIR /app
 
 # -----------------------------------------------------------------------------
-# Non-root user. UID/GID 1000 matches the default WSL user, so files the
-# container writes into the bind mount (caches, migrations) are owned by you,
-# not by root. Override with --build-arg if your UID differs.
+# builder: the workshop. Installs production packages and builds static files.
+# Runs as root — fine, because none of this stage ships except what prod copies.
 # -----------------------------------------------------------------------------
+FROM base AS builder
+
+COPY --from=uv /uv /usr/local/bin/
+
+# UV_COMPILE_BYTECODE: compile every package to .pyc now, so the read-only
+# container doesn't recompile them in memory on every start.
+ENV UV_COMPILE_BYTECODE=1
+
+# Same layer-cache trick as before: lock files first, code later.
+#   --frozen:  install exactly what uv.lock says (fail if it's out of date)
+#   --no-dev:  production packages only — no pytest, ruff, mypy
+COPY pyproject.toml uv.lock .python-version ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev
+
+COPY . .
+
+# Static files are built once, here, so every environment serves identical
+# files (WhiteNoise). Settings need a few env vars just to import; these are
+# throwaway values that exist only during this one RUN — no database or Redis
+# is contacted. `base` settings use the same static storage as prod.
+# Then compile our own code to .pyc as well (same reason as above).
+RUN DJANGO_SECRET_KEY=build-only-not-a-secret \
+    DATABASE_URL=sqlite:///unused.db \
+    REDIS_URL=redis://unused:6379/0 \
+    python manage.py collectstatic --noinput --settings=config.settings.base \
+    && python -m compileall -q /app
+
+# -----------------------------------------------------------------------------
+# dev: what Compose runs (`make up`, `make test`). Dev packages included, user
+# 1000 to match your WSL user, source bind-mounted over /app by Compose.
+# Not hardened on purpose: it's never deployed.
+# -----------------------------------------------------------------------------
+FROM base AS dev
+
+COPY --from=uv /uv /uvx /usr/local/bin/
+
 ARG UID=1000
 ARG GID=1000
 RUN groupadd --gid "${GID}" setu \
     && useradd --uid "${UID}" --gid setu --create-home --shell /bin/bash setu
 
-WORKDIR /app
-
-# -----------------------------------------------------------------------------
-# Dependencies first, source code second. Docker caches each layer, so editing
-# Python code doesn't re-install dependencies; only changing pyproject.toml or
-# uv.lock does.
-#   --frozen: install exactly what uv.lock says; fail if it's out of date.
-#   Dev group is included by default (pytest, ruff, mypy) — this is a dev image.
-#   The cache mount keeps uv's download cache between builds without baking it
-#   into the image.
-# -----------------------------------------------------------------------------
+# All packages, dev group included (default for `uv sync`).
 COPY pyproject.toml uv.lock .python-version ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen
 
-# Source code. In Compose it's shadowed by the bind mount; it's copied anyway so
-# the image also runs on its own (CI build job, `docker run`).
 COPY --chown=setu:setu . .
 
 USER setu
+EXPOSE 8000
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+CMD ["gunicorn", "config.wsgi:application"]
 
+# -----------------------------------------------------------------------------
+# prod: the showroom — the image CI scans and pushes. LAST stage on purpose
+# (default target). Contains: Python, /opt/venv, the code, static files.
+# Does NOT contain: uv, dev packages, build caches, a shell user with a home.
+# -----------------------------------------------------------------------------
+FROM base AS prod
+
+# A fixed, high UID (10001) with no login shell and no home directory.
+#   Fixed: Kubernetes can enforce it (runAsUser, Phase 14/17).
+#   High: never collides with a real user on the host.
+#   Not 1000 like dev: prod has no bind mount to match.
+RUN groupadd --gid 10001 setu \
+    && useradd --uid 10001 --gid setu --no-create-home --shell /usr/sbin/nologin setu
+
+# Take only the finished goods from the workshop. No --chown: the files stay
+# owned by root, so the app user can READ its code but never change it —
+# even before the filesystem is made read-only.
+COPY --from=builder /opt/venv /opt/venv
+COPY --from=builder /app /app
+
+# Production settings by default; every value they need comes from env.
+ENV DJANGO_SETTINGS_MODULE=config.settings.prod
+
+USER 10001:10001
 EXPOSE 8000
 
-# Liveness check: /healthz needs no database. slim has no curl, so use Python.
+# Liveness: /healthz needs no database. slim has no curl, so use Python.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
 
-# Default process: Gunicorn, the same server production uses. Compose adds
-# --reload for development. Alternative not taken: `manage.py runserver` — it
-# auto-reloads too, but then dev would run a different server than prod.
-# Bind address, workers, graceful shutdown and logging: gunicorn.conf.py
-# (Phase 11), read from the working directory. Exec form (a JSON list), so
-# Gunicorn is PID 1 and receives SIGTERM itself; a shell in between would
-# swallow it and Docker would SIGKILL after the grace period.
+# Exec form, so Gunicorn is PID 1 and gets SIGTERM itself (graceful shutdown).
+# Settings (bind, workers, logging, Prometheus dir) come from gunicorn.conf.py.
+# Worker and beat run this same image with a different command.
 CMD ["gunicorn", "config.wsgi:application"]

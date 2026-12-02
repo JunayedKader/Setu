@@ -18,7 +18,7 @@ RUN     := $(COMPOSE) run --rm web
 # None of these targets are files; without .PHONY, a file called `test` would
 # stop `make test` from running.
 .PHONY: help up down logs test lint fmt audit migrate seed erd shell \
-        backup restore-test restore perf-up load-smoke load
+        backup restore-test restore perf-up load-smoke load image scan
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-13s %s\n", $$1, $$2}'
@@ -121,3 +121,24 @@ load-smoke: ## k6 smoke test: 1 user, 30 s, no errors allowed
 
 load: ## k6 load test: 50 users, ~5 min; fails if p95 >= 300 ms (run `make perf-up` first)
 	$(K6_RUN) /scripts/load.js
+
+# ---------------------------------------------------------------- production image (Phase 12)
+# The same prod image CI builds, and the same Trivy gate CI applies, on your machine.
+# The image is exported to a tar file and Trivy reads only that (read-only), instead of
+# being handed the Docker socket. Trivy's vulnerability database is cached in a volume.
+PROD_IMAGE := setu:prod-local
+TRIVY      := aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+SCAN_DIR   := /tmp/setu-scan
+TRIVY_RUN  := docker run --rm -v $(SCAN_DIR):/scan:ro -v "$(CURDIR)/.trivyignore:/.trivyignore:ro" \
+              -v setu-trivy-cache:/root/.cache $(TRIVY) image --input /scan/image.tar --scanners vuln \
+              --ignorefile /.trivyignore --no-progress
+
+image: ## Build the production image (target prod) as setu:prod-local
+	docker build --target prod -t $(PROD_IMAGE) .
+
+scan: image ## Trivy: report HIGH/CRITICAL, then CI's gate (fail on a fixable CRITICAL)
+	mkdir -p $(SCAN_DIR)
+	docker save $(PROD_IMAGE) -o $(SCAN_DIR)/image.tar
+	$(TRIVY_RUN) --severity HIGH,CRITICAL --exit-code 0
+	$(TRIVY_RUN) --severity CRITICAL --ignore-unfixed --exit-code 1
+	@echo "Trivy gate passed: no fixable CRITICAL vulnerabilities."

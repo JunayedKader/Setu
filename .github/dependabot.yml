@@ -1,0 +1,90 @@
+# =============================================================================
+# Dependabot (Phase 12): opens pull requests that update pinned versions.
+#
+# Every version in this repo is pinned (uv.lock, action SHAs, image digests),
+# which makes builds repeatable but also means nothing updates by itself.
+# Dependabot does the bumping; CI (tests, pip-audit, Trivy) decides whether
+# the update is safe to merge. The owner merges; nothing auto-merges.
+#
+# Weekly, on Monday morning Dhaka time, so updates arrive in one batch.
+# Minor and patch updates are grouped into one PR per ecosystem (less noise);
+# major updates come one per PR, because they're the ones that break things.
+# Security updates (for a known vulnerability) are not delayed by the schedule.
+#
+# Alternative not taken: Renovate. More flexible (auto-merge rules, a
+# dashboard), but it needs a GitHub App or a self-hosted runner and its own
+# config language; Dependabot is built into GitHub and covers all four
+# ecosystems used here.
+# =============================================================================
+version: 2
+
+updates:
+  # Python packages: pyproject.toml ranges and the exact versions in uv.lock.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Dhaka
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
+
+  # GitHub Actions in .github/workflows/: bumps the pinned commit SHA and the
+  # version comment next to it.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Dhaka
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
+
+  # Base images in the Dockerfile: python and uv, tag and digest together.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Dhaka
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      dockerfile-images:
+        update-types: [minor, patch]
+    # python:3.12.x only. To Dependabot, 3.12 → 3.13 is a "minor" bump, but a
+    # new Python version is a stack decision (CLAUDE.md), not a routine update.
+    ignore:
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+
+  # Images in docker-compose*.yml (postgres, redis, seaweedfs, nginx, mailpit…).
+  # Postgres and Redis majors are ignored: a major upgrade needs a data
+  # migration plan, not a version bump (SPEC stack: Postgres 16, Redis 7).
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Dhaka
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      compose-images:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
+      - dependency-name: redis
+        update-types: [version-update:semver-major]

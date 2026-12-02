@@ -5,6 +5,31 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 12 — Production images + CI/CD
+
+#### Added
+- **Production image** (`Dockerfile`, target `prod`, the default):
+  - Multi-stage: a builder installs production packages only and runs `collectstatic`; the final image gets the
+    virtualenv, the code and the static files, and no uv or dev tools (99.6 MB download, was 135 MB).
+  - Runs as UID 10001 with no home directory; the code is owned by root, so the app can't change it.
+  - Works with a read-only root filesystem (only `/tmp` writable), all capabilities dropped and
+    `no-new-privileges`. Bytecode is compiled at build time.
+  - Prod settings by default. Base images pinned by tag and digest.
+- **CI `image` job** on every PR: builds the prod image, runs web and a worker from it locked down against real
+  Postgres and Redis (migrate, `/readyz`, home page, a static file, worker ready), then a Trivy gate that fails on
+  any CRITICAL vulnerability with a fix, plus a HIGH/CRITICAL report.
+- **CI `publish` job** after a merge to `main`: pushes `ghcr.io/junayedkader/setu:<git SHA>` with an SBOM and
+  provenance attached. No `latest`; an existing tag is never overwritten. The only job that can push.
+- **Dependabot** (`.github/dependabot.yml`): weekly PRs for Python packages, GitHub Actions, Dockerfile and Compose
+  images.
+- `make image` and `make scan` (the same build and Trivy gate as CI). `.trivyignore` for approved exceptions.
+- Runbook section "Production images"; learning notes in `docs/learn/phase-12-images-ci.md`.
+
+#### Changed
+- Compose builds the Dockerfile's `dev` target (same dev image as before).
+- Gunicorn's control socket is turned off (`gunicorn.conf.py`): it needs a writable home directory and nothing
+  uses it.
+
 ### Phase 11 — App hardening
 
 #### Added

@@ -9,6 +9,7 @@
 # Version control and CI
 .git/
 .github/
+.trivyignore
 
 # Local virtualenv and caches (the image builds its own venv in /opt/venv)
 .venv/

@@ -22,6 +22,9 @@ name: setu
 x-app: &app
   build:
     context: .
+    # The Dockerfile has several stages; Compose wants the dev one (dev
+    # packages, UID 1000). Without this line it would build `prod`, the last.
+    target: dev
     args:
       UID: ${UID:-1000}   # match your WSL user so bind-mounted files stay yours
       GID: ${GID:-1000}
