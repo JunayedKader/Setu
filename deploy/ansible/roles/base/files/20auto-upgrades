@@ -1,0 +1,6 @@
+// Managed by Ansible (deploy/ansible/roles/base/files/20auto-upgrades).
+// Every day: refresh the package lists, then let unattended-upgrades install updates. Which updates it installs
+// is set in Ubuntu's 50unattended-upgrades: security updates only by default. It never reboots the server by
+// default; a kernel update waits for a reboot you choose (see /var/run/reboot-required).
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";

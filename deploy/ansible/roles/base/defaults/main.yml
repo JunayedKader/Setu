@@ -1,0 +1,15 @@
+# Default settings for the base role. "defaults" are the lowest-priority variables in Ansible: anything in the
+# inventory or on the command line (-e) overrides them. All names start with `base_` so it's clear which role
+# owns them (and ansible-lint checks that).
+
+# Server clock. Logs and cron times read in Dhaka time; the app itself stores UTC regardless (USE_TZ=True).
+base_timezone: Asia/Dhaka
+
+# The only accounts allowed to log in over SSH. AWS Ubuntu images use `ubuntu`.
+base_ssh_allow_users:
+  - ubuntu
+
+# fail2ban: after `maxretry` failed SSH logins within `findtime`, block that IP for `bantime`.
+base_fail2ban_maxretry: 5
+base_fail2ban_findtime: 10m
+base_fail2ban_bantime: 1h

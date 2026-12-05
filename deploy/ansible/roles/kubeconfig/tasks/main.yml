@@ -1,0 +1,43 @@
+# kubeconfig role: copy the cluster's admin access file from the server to the laptop, ready to use.
+#
+# A kubeconfig holds three things: the CLUSTER (API address + the CA certificate to trust it), the USER (a client
+# certificate + key that prove who you are) and a CONTEXT (which user talks to which cluster). This one is the
+# cluster-admin credential: whoever has the file can do anything in the cluster. Treat it like a password: it lives
+# in ~/.kube (mode 0600), never in the repo. (Phase 17 adds narrower, role-based access.)
+
+# `slurp` reads a file on the server and returns it base64-encoded. (Alternative not taken: the `fetch` module,
+# which copies the file as-is; we need to change two things in it first, and fetch can't.)
+- name: Read the admin kubeconfig k3s wrote on the server
+  ansible.builtin.slurp:
+    src: /etc/rancher/k3s/k3s.yaml
+  register: kubeconfig_remote
+  no_log: true # the file contains the admin private key; keep it out of Ansible's output
+
+# The next two tasks run on the laptop, not the server: `delegate_to: localhost`. `become: false` because the
+# play runs with sudo on the server, and we don't want sudo on the laptop (the file must belong to you, not root).
+- name: Create ~/.kube on the laptop
+  ansible.builtin.file:
+    path: "{{ kubeconfig_local_path | dirname }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+
+# Two edits on the way:
+#  1. server: https://127.0.0.1:6443 -> the server's public IP. On the server, "127.0.0.1" means itself; on the
+#     laptop it would mean the laptop.
+#  2. "default" -> "setu-k3s" in the cluster/user/context names and current-context. The regex only touches
+#     lines that are exactly `<key>: default`, never the certificate data.
+# `copy` with `content` compares before writing, so an unchanged file reports "ok": idempotent.
+- name: Save the kubeconfig on the laptop, pointed at the server's public IP
+  ansible.builtin.copy:
+    content: >-
+      {{ kubeconfig_remote.content | b64decode
+         | replace('https://127.0.0.1:6443', 'https://' ~ ansible_host ~ ':6443')
+         | regex_replace('(?m)^(\s*-?\s*(?:name|cluster|user|current-context): )default$',
+                         '\g<1>' ~ kubeconfig_name) }}
+    dest: "{{ kubeconfig_local_path }}"
+    mode: "0600" # only you can read it; kubectl also warns about group/world-readable kubeconfigs
+  delegate_to: localhost
+  become: false
+  no_log: true # `--diff` would otherwise print the private key

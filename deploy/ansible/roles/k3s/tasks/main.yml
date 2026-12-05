@@ -1,0 +1,101 @@
+# k3s role: install a pinned k3s as a single server node, behind ufw, and wait until it's Ready.
+
+# --- Firewall holes k3s needs -----------------------------------------------------------------------------------
+# Done first, so k3s starts with its traffic already allowed. (Ubuntu's ufw blocks pod-to-pod and pod-to-API
+# traffic otherwise: CoreDNS and metrics-server crash-loop. The k3s docs list exactly these rules.)
+
+- name: Allow the Kubernetes API (kubectl from the laptop)
+  community.general.ufw:
+    rule: allow
+    port: "6443"
+    proto: tcp
+    comment: k3s api
+  # Open to any source here: the AWS security group already limits 6443 to the owner's IP. ufw is the
+  # second layer for everything else (any port not listed stays closed even if the security group is opened).
+
+- name: Allow traffic from pods and services inside the cluster
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ item }}"
+    comment: k3s internal
+  loop:
+    - "{{ k3s_cluster_cidr }}"
+    - "{{ k3s_service_cidr }}"
+
+# --- Configuration ----------------------------------------------------------------------------------------------
+
+- name: Create the k3s config folder
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Written BEFORE installing: the installer starts k3s right away, and k3s reads this file on its first start
+# (secrets-encryption in particular can't simply be switched on later).
+- name: Write the k3s config file
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: /etc/rancher/k3s/config.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart k3s
+
+# --- Install (only when missing or a different version) ---------------------------------------------------------
+
+# A read-only check, so it never counts as "changed". On a fresh server `k3s` doesn't exist yet: that's expected,
+# so a failure here is not an error (the output is just empty).
+- name: Check which k3s version is installed
+  ansible.builtin.command: /usr/local/bin/k3s --version
+  register: k3s_installed
+  changed_when: false
+  failed_when: false
+  # In a dry run (`--check`) Ansible skips `command` tasks, since it can't know what a command does. This one only
+  # reads, so it's safe to run anyway, and the tasks below need its answer to decide what WOULD change.
+  check_mode: false
+
+- name: Download the k3s installer for the pinned release
+  ansible.builtin.get_url:
+    # The script from the release's own git tag, not https://get.k3s.io (which always serves the newest script).
+    # `+` must be URL-encoded as %2B. The script itself checks the k3s binary's SHA-256 against the release's
+    # published checksums before installing it.
+    url: "https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s_version | urlencode }}/install.sh"
+    dest: /usr/local/bin/k3s-install.sh
+    owner: root
+    group: root
+    mode: "0700"
+  when: k3s_version not in k3s_installed.stdout
+
+# (Alternative not taken: `curl https://get.k3s.io | sh`, the one-liner from the k3s docs. Piping a download
+# straight into a shell runs whatever the server sends that day, unpinned and unreviewed.)
+- name: Install k3s (first install or version change)
+  ansible.builtin.command: /usr/local/bin/k3s-install.sh
+  environment:
+    INSTALL_K3S_VERSION: "{{ k3s_version }}"
+  when: k3s_version not in k3s_installed.stdout
+  changed_when: true # it only runs when something is about to change
+
+- name: Start k3s now and on every boot
+  ansible.builtin.service:
+    name: k3s
+    state: started
+    enabled: true
+
+# --- Wait until the cluster works -------------------------------------------------------------------------------
+
+# `until` + `retries` re-runs the check every 5 s for up to 2.5 minutes. Right after install the node object
+# doesn't exist yet, then it's NotReady while the network plugin starts.
+- name: Wait for the node to be Ready
+  ansible.builtin.command: >-
+    /usr/local/bin/k3s kubectl get node {{ k3s_node_name }}
+    -o 'jsonpath={.status.conditions[?(@.type=="Ready")].status}'
+  register: k3s_node_ready
+  until: k3s_node_ready.stdout == "True"
+  retries: 30
+  delay: 5
+  changed_when: false
+  check_mode: false # read-only, so it also runs in a dry run (otherwise skipped, and `until` waits in vain)
+  # ...except a dry run on a server where the right k3s isn't installed yet: nothing to wait for.
+  when: not (ansible_check_mode and k3s_version not in k3s_installed.stdout)

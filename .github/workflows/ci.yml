@@ -1,7 +1,7 @@
 # =============================================================================
 # CI — runs on every pull request and every push to main.
 #
-#   lint ──► test ──► image ──► publish        gitleaks, pip-audit (in parallel)
+#   lint ──► test ──► image ──► publish        gitleaks, pip-audit, ansible-lint (in parallel)
 #                     │          └ main only: push ghcr.io/<owner>/setu:<git SHA>
 #                     └ build prod image → smoke-run it locked down → Trivy gate
 #
@@ -387,3 +387,30 @@ jobs:
           -v "${{ github.workspace }}:/repo" -w /repo
           ghcr.io/gitleaks/gitleaks:v8.30.1
           git /repo --redact --verbose --exit-code 1
+
+  # ---------------------------------------------------------------------------
+  # ansible-lint: check the cluster playbook (deploy/ansible, Phase 13).
+  # It runs Ansible's own --syntax-check first, then rules for idempotency and
+  # safety (e.g. a `command` task without changed_when, unpinned downloads,
+  # missing file modes). The `production` profile is its strictest level.
+  # Nothing connects to a server here: CI has no SSH key and no cluster.
+  # Same pins as the Makefile (ANSIBLE_LINT, ANSIBLE_CORE), so CI and
+  # `make ansible-lint` give the same result.
+  # Alternative not taken: Molecule, which spins up a throwaway VM/container
+  # and runs the roles for real. Much slower, and k3s doesn't run in a plain
+  # container; the real-run proof is `make cluster-check` on EC2.
+  # ---------------------------------------------------------------------------
+  ansible-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+          python-version: "3.13"   # same Python as the WSL control node (uv tool install)
+      - name: Install the pinned Ansible collections
+        working-directory: deploy/ansible
+        run: uvx --from ansible-core==2.22.1 ansible-galaxy collection install -r requirements.yml
+      - name: ansible-lint (production profile)
+        run: make ansible-lint

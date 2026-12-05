@@ -1,0 +1,22 @@
+# {{ ansible_managed }}
+# SSH hardening for Setu. Edit deploy/ansible/roles/base/templates/sshd-hardening.conf.j2, not this file:
+# the next playbook run overwrites changes made here by hand.
+
+# Keys only. Passwords can be guessed; a private key can't.
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+
+# Nobody logs in as root directly; admins log in as themselves and use sudo (which is logged).
+PermitRootLogin no
+
+# Only these accounts may log in at all, even if someone adds a key to another account.
+AllowUsers {{ base_ssh_allow_users | join(' ') }}
+
+# Fewer guesses per connection, and less time to sit on an unauthenticated connection.
+MaxAuthTries 3
+LoginGraceTime 30
+
+# Features a server doesn't need: graphical apps over SSH, and forwarding agents/ports through it.
+X11Forwarding no
+AllowAgentForwarding no
