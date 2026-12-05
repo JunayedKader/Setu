@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+# fail2ban jail for SSH. A ".local" file overrides fail2ban's shipped ".conf" defaults without editing them.
+#
+# Is this needed when the AWS security group already allows SSH from one IP only? It's defense in depth: if the
+# security group is ever opened wider by mistake, the server still protects itself.
+
+[sshd]
+enabled  = true
+# Ubuntu doesn't write /var/log/auth.log by default any more; SSH logs go to the systemd journal.
+backend  = systemd
+maxretry = {{ base_fail2ban_maxretry }}
+findtime = {{ base_fail2ban_findtime }}
+bantime  = {{ base_fail2ban_bantime }}

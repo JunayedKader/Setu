@@ -1,0 +1,9 @@
+# Where the cluster's access file goes on the laptop (the machine running Ansible), and the name it gets there.
+#
+# A separate file instead of merging into ~/.kube/config: that file already holds other clusters (Docker Desktop's
+# `docker-desktop`), and one wrong `kubectl config use-context` would point commands at the wrong cluster.
+# Use it with:  export KUBECONFIG=~/.kube/setu-k3s.yaml
+kubeconfig_local_path: "{{ lookup('env', 'HOME') }}/.kube/setu-k3s.yaml"
+
+# k3s names its cluster, user and context "default". On the laptop that's ambiguous, so they're renamed.
+kubeconfig_name: setu-k3s

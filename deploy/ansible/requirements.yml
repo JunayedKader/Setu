@@ -1,0 +1,13 @@
+# Ansible collections this project needs, pinned like every other dependency.
+#
+# ansible-core ships only the `ansible.builtin` modules (apt, template, service, ...). Modules for ufw and the
+# timezone live in the community.general collection, which is installed separately:
+#
+#   ansible-galaxy collection install -r requirements.yml
+#
+# (Alternative not taken: the big `ansible` package, which bundles ~100 collections. It's convenient, but you can't
+# tell which ones a playbook really uses, and you can't pin one collection without pinning all of them.)
+
+collections:
+  - name: community.general
+    version: "14.1.0"

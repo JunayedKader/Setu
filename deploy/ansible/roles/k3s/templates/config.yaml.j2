@@ -1,0 +1,31 @@
+# {{ ansible_managed }}
+# k3s server configuration. Every key here is the same as a `k3s server --<key>` command-line flag. A config file
+# instead of flags: the installer writes the flags into the systemd unit, where they're hard to see and to diff;
+# this file is readable and changes show up in `ansible-playbook --diff`.
+
+node-name: {{ k3s_node_name }}
+
+# Extra names/IPs the API server's TLS certificate is valid for. kubectl on the laptop connects to the PUBLIC IP;
+# without it here, kubectl refuses the connection ("certificate is valid for 172.31.x.x, not 3.85.x.x").
+# After an IP change, re-running the playbook updates this line and restarts k3s, which reissues the certificate.
+tls-san:
+  - {{ ansible_host }}
+
+# Kubernetes Secrets are stored in k3s's database. By default they're only base64-encoded (readable by anyone who
+# gets the database file). This encrypts them at rest with a key kept on the server. Must be set before the first
+# start: switching it on later needs a key-rotation procedure.
+secrets-encryption: true
+
+# Only root may read the admin kubeconfig on the server (the installer's default is also 0600; written here so a
+# change is visible). The kubeconfig role copies it to the laptop.
+write-kubeconfig-mode: "0600"
+
+cluster-cidr: {{ k3s_cluster_cidr }}
+service-cidr: {{ k3s_service_cidr }}
+
+# Bundled extras are all kept ON:
+#   traefik       — the web entry point; Phase 14 routes traffic through it with the Gateway API
+#   servicelb     — gives `type: LoadBalancer` Services an address on this node (a cloud would give a real LB)
+#   local-storage — creates PersistentVolumes as folders on this node's disk (for Postgres/Redis in Phase 14)
+#   metrics-server — CPU/memory numbers for `kubectl top` and the autoscaler (Phase 16)
+# (Alternative not taken: `disable: [traefik]` and installing another ingress controller. Not needed.)

@@ -1,0 +1,104 @@
+# Base role: the OS hardening every server gets before anything else is installed on it.
+#
+# Each task uses a MODULE (apt, template, ufw, ...) that first checks the current state and only acts if it differs.
+# That's what makes a second run report "ok" instead of "changed". Shell commands (`ansible.builtin.command`) can't
+# check anything by themselves, so this role avoids them.
+
+# --- Packages ---------------------------------------------------------------------------------------------------
+
+- name: Install the hardening packages
+  ansible.builtin.apt:
+    name:
+      - ufw # firewall front-end for the kernel's netfilter
+      - fail2ban # bans IPs that keep failing to log in
+      - python3-systemd # lets fail2ban read SSH logs from the systemd journal
+      - unattended-upgrades # installs security updates automatically (preinstalled on Ubuntu; listed to be explicit)
+    state: present
+    # Refresh the package list only if it's older than an hour: refreshing every run would be slow and,
+    # with 250 ms per round trip to us-east-1, noticeably so.
+    update_cache: true
+    cache_valid_time: 3600
+    # On a freshly booted server, unattended-upgrades often holds the apt lock for a few minutes. Wait for it
+    # instead of failing.
+    lock_timeout: 300
+
+# Not done on purpose: `apt upgrade` of everything. New updates appear every day, so that task would report
+# "changed" on most runs and break the "second run changes nothing" check. Security updates are applied by
+# unattended-upgrades instead (configured below).
+
+# --- Time -------------------------------------------------------------------------------------------------------
+
+- name: Set the timezone
+  community.general.timezone:
+    name: "{{ base_timezone }}"
+
+# --- SSH --------------------------------------------------------------------------------------------------------
+
+# A drop-in file in sshd_config.d/ instead of editing the main sshd_config: Ubuntu updates may replace the main
+# file, our settings stay in a file only we own, and `git diff` shows exactly what we changed.
+# sshd uses the FIRST value it reads for each setting, and drop-ins are read in name order, so "10-" wins over
+# Ubuntu's cloud-image file (60-cloudimg-settings.conf).
+- name: Harden the SSH server
+  ansible.builtin.template:
+    src: sshd-hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-setu-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Check and reload SSH # runs at the end of the play, and only if this file changed
+
+# --- fail2ban ---------------------------------------------------------------------------------------------------
+
+- name: Configure the fail2ban SSH jail
+  ansible.builtin.template:
+    src: fail2ban-sshd.local.j2
+    dest: /etc/fail2ban/jail.d/setu-sshd.local
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart fail2ban
+
+- name: Start fail2ban now and on every boot
+  ansible.builtin.service:
+    name: fail2ban
+    state: started
+    enabled: true
+
+# --- Automatic security updates ---------------------------------------------------------------------------------
+
+- name: Turn on daily automatic security updates
+  ansible.builtin.copy:
+    src: 20auto-upgrades
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+
+# --- Firewall (ufw) ---------------------------------------------------------------------------------------------
+
+# ORDER MATTERS: allow SSH *before* turning the firewall on, or the firewall cuts off the very connection Ansible
+# is using and you're locked out of the server.
+# `limit` instead of `allow`: ufw blocks an IP that opens 6+ SSH connections in 30 seconds (brute-force brake).
+- name: Allow SSH through the firewall (rate-limited)
+  community.general.ufw:
+    rule: limit
+    port: "22"
+    proto: tcp
+    comment: ssh
+
+- name: Block all other incoming traffic by default
+  community.general.ufw:
+    direction: incoming
+    default: deny
+
+- name: Allow all outgoing traffic by default
+  community.general.ufw:
+    direction: outgoing
+    default: allow
+
+- name: Turn the firewall on
+  community.general.ufw:
+    state: enabled
+
+# The k3s role opens the ports k3s needs (6443 and the pod/service networks) itself, so each role owns its own
+# firewall rules and removing a role removes its holes.

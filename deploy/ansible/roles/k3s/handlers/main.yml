@@ -1,0 +1,12 @@
+# Restart k3s only when its config file changed (for example a new public IP in tls-san).
+# A restart of the k3s server doesn't stop running pods: containers keep running under containerd while the
+# control plane comes back, usually within seconds.
+#
+# Skipped when the installer ran in this same play (fresh install or version change): the installer has just
+# (re)started k3s with the new config already in place, so a second restart would only interrupt the system pods
+# while they're still starting.
+- name: Restart k3s
+  ansible.builtin.service:
+    name: k3s
+    state: restarted
+  when: k3s_version in k3s_installed.stdout

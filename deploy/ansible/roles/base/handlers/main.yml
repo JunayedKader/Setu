@@ -1,0 +1,23 @@
+# Handlers: tasks that run only when another task NOTIFIES them, i.e. only when something actually changed.
+# They run once, at the end of the play, even if notified many times. So SSH isn't reloaded on every run, only
+# after its config file changed.
+
+# Two handlers listen to one notification and run in the order written here: first check, then reload.
+# If the new config has a typo, `sshd -t` fails, the play stops, and the running SSH server keeps its old,
+# working config, so you're never locked out by a bad edit.
+- name: Check SSH config
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false # a check never changes anything
+  listen: Check and reload SSH
+
+# Reload, not restart: sshd re-reads its config, and the open connection Ansible is using survives.
+- name: Reload SSH
+  ansible.builtin.service:
+    name: ssh
+    state: reloaded
+  listen: Check and reload SSH
+
+- name: Restart fail2ban
+  ansible.builtin.service:
+    name: fail2ban
+    state: restarted

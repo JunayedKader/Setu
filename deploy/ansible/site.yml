@@ -1,0 +1,20 @@
+# The one playbook: turns a fresh Ubuntu server into a hardened single-node k3s cluster.
+#
+#   cd ~/setu/deploy/ansible && ansible-playbook site.yml
+#
+# A playbook is a list of "plays". A play says WHICH hosts (from the inventory) get WHICH roles. A role is a folder
+# of tasks for one job (harden the OS, install k3s, ...), so each job can be read, tested and reused on its own.
+# Running it twice must change nothing the second time (idempotent): every task describes a final state
+# ("this file has this content"), not an action ("append this line").
+
+- name: Harden the server and install k3s
+  hosts: k3s_servers
+
+  # Run tasks with sudo. We log in as `ubuntu` (a normal user), and installing packages or editing /etc needs root.
+  # (Alternative not taken: logging in as root directly. Root SSH login is exactly what the base role switches off.)
+  become: true
+
+  roles:
+    - base # OS hardening: SSH keys only, firewall, fail2ban, automatic security updates, timezone
+    - k3s # install a pinned k3s, open its firewall ports, wait until the node is Ready
+    - kubeconfig # copy cluster access to the laptop: ~/.kube/setu-k3s.yaml

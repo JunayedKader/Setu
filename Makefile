@@ -18,7 +18,8 @@ RUN     := $(COMPOSE) run --rm web
 # None of these targets are files; without .PHONY, a file called `test` would
 # stop `make test` from running.
 .PHONY: help up down logs test lint fmt audit migrate seed erd shell \
-        backup restore-test restore perf-up load-smoke load image scan
+        backup restore-test restore perf-up load-smoke load image scan \
+        cluster cluster-check ansible-lint
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-13s %s\n", $$1, $$2}'
@@ -142,3 +143,34 @@ scan: image ## Trivy: report HIGH/CRITICAL, then CI's gate (fail on a fixable CR
 	$(TRIVY_RUN) --severity HIGH,CRITICAL --exit-code 0
 	$(TRIVY_RUN) --severity CRITICAL --ignore-unfixed --exit-code 1
 	@echo "Trivy gate passed: no fixable CRITICAL vulnerabilities."
+
+# -----------------------------------------------------------------------------
+# Cluster (Phase 13): turn an Ubuntu server into a hardened single-node k3s
+# cluster with Ansible. Runs on the laptop (WSL), not in a container: Ansible
+# needs your SSH key and writes the kubeconfig to ~/.kube.
+# Needs: ansible-core (uv tool install ansible-core==2.22.1, same pin as
+#        ANSIBLE_CORE below) and
+#        SETU_NODE_IP=<the server's public IP> in your shell.
+# Ansible ignores ansible.cfg in a world-writable folder, and /mnt/<drive>
+# looks world-writable from WSL: run these from the WSL copy (~/setu).
+# -----------------------------------------------------------------------------
+ANSIBLE_DIR  := deploy/ansible
+CLUSTER_LOG  := /tmp/setu-cluster-check.log
+ANSIBLE_LINT := ansible-lint==26.11.1
+ANSIBLE_CORE := ansible-core==2.22.1
+
+cluster: ## Turn the server at SETU_NODE_IP into a hardened k3s node (safe to re-run)
+	@test -n "$${SETU_NODE_IP:-}" || { echo "Set SETU_NODE_IP=<server public IP> first."; exit 1; }
+	cd $(ANSIBLE_DIR) && ansible-galaxy collection install -r requirements.yml
+	cd $(ANSIBLE_DIR) && ansible-playbook site.yml
+
+cluster-check: ## Re-run the playbook; fail unless it changes nothing (idempotency)
+	@test -n "$${SETU_NODE_IP:-}" || { echo "Set SETU_NODE_IP=<server public IP> first."; exit 1; }
+	cd $(ANSIBLE_DIR) && ansible-playbook site.yml | tee $(CLUSTER_LOG)
+	@grep -Eq 'changed=0 +unreachable=0 +failed=0' $(CLUSTER_LOG) \
+	  || { echo "NOT idempotent: the second run changed something (see PLAY RECAP above)."; exit 1; }
+	@echo "Idempotent: the second run changed nothing."
+
+# uvx runs a pinned ansible-lint in a throwaway environment (nothing installed for good).
+ansible-lint: ## Lint the Ansible playbook and roles (ansible-lint, pinned)
+	cd $(ANSIBLE_DIR) && uvx --from $(ANSIBLE_LINT) --with $(ANSIBLE_CORE) ansible-lint site.yml

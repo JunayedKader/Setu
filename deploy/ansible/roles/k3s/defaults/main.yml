@@ -1,0 +1,17 @@
+# Settings for the k3s role.
+
+# Pinned k3s release (https://github.com/k3s-io/k3s/releases). An upgrade is: change this line, re-run the
+# playbook. The version check in tasks/main.yml then sees a mismatch and re-runs the installer.
+# The "+k3s1" suffix is k3s's own build number on top of the upstream Kubernetes version (1.37.2).
+k3s_version: v1.37.2+k3s1
+
+# The node's name inside Kubernetes (`kubectl get nodes`). Without it k3s uses the machine's hostname, which on
+# EC2 is the private IP (ip-172-31-43-240): meaningless, and different on every new instance.
+k3s_node_name: "{{ inventory_hostname }}"
+
+# The cluster's two internal networks. These are k3s's defaults, written out because the firewall rules below
+# must match them exactly.
+#   cluster CIDR: one IP per pod (each pod gets its own address from this range)
+#   service CIDR: one stable virtual IP per Service (the address other pods use to reach a group of pods)
+k3s_cluster_cidr: 10.42.0.0/16
+k3s_service_cidr: 10.43.0.0/16
