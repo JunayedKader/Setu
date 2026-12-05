@@ -5,6 +5,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 13 — Server + k3s (Ansible)
+
+#### Added
+- **Ansible playbook** (`deploy/ansible/site.yml`) that turns a fresh Ubuntu server into a hardened single-node
+  k3s cluster in one run, and changes nothing on a second run. Three roles:
+  - `base`: SSH keys only, no root login, only `ubuntu` may log in (checked with `sshd -t` before reload); ufw
+    denying all incoming except rate-limited SSH; fail2ban for SSH; daily automatic security updates without
+    automatic reboots; timezone Asia/Dhaka.
+  - `k3s`: k3s `v1.37.2+k3s1` from the release's own install script, configured through
+    `/etc/rancher/k3s/config.yaml` (secrets encryption at rest, the public IP in the API certificate, node name
+    `setu-k3s`); opens 6443 and the pod/service networks in ufw; waits until the node is Ready. Re-installs only
+    when the pinned version changes.
+  - `kubeconfig`: copies the cluster's access file to the laptop as `~/.kube/setu-k3s.yaml` (mode 0600), pointed
+    at the server's public IP.
+- `make cluster`, `make cluster-check` (fails unless a re-run changes nothing) and `make ansible-lint`.
+- **CI `ansible-lint` job:** ansible-lint 26.11.1 (production profile) on the playbook and roles.
+- Runbook section "The k3s cluster"; learning notes in `docs/learn/phase-13-k3s-ansible.md`.
+
+#### Changed
+- The cluster runs on an AWS EC2 instance instead of a local VM (owner decision; Azure stays in Phase 18).
+
 ### Phase 12 — Production images + CI/CD
 
 #### Added

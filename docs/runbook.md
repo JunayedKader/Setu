@@ -81,6 +81,41 @@ make scan                            # HIGH/CRITICAL report, then fail on a fixa
 
 ---
 
+## The k3s cluster (Phase 13)
+
+One Ubuntu server on AWS EC2 (us-east-1, t3.medium, security group `setu-k3s-sg`: 22 and 6443 from the owner's IP)
+runs a single-node k3s cluster. Ansible (`deploy/ansible/`) builds it; everything below runs in WSL from the WSL
+copy of the repo (`~/setu`; Ansible ignores `ansible.cfg` under `/mnt/d`).
+
+```bash
+export SETU_NODE_IP=<public IPv4 from the EC2 console>
+make cluster                          # build a fresh server, or repair drift on an existing one
+make cluster-check                    # re-run; fails unless the run changed nothing
+export KUBECONFIG=~/.kube/setu-k3s.yaml
+kubectl get nodes; kubectl get pods -A
+```
+
+- **New server:** launch Ubuntu Server LTS (24.04 and 26.04 both tested), t3.medium, key pair `setu-ec2`, security
+  group `setu-k3s-sg`, 30 GiB gp3, credit specification **Standard**; then the commands above. About 2.5 minutes.
+  The first connection trusts the new SSH fingerprint (`accept-new`); a *changed* fingerprint is refused.
+- **After a stop/start** the public IP is new: set `SETU_NODE_IP` and run `make cluster`. It rewrites `tls-san`
+  (k3s restarts with a new certificate) and the kubeconfig; nothing else changes.
+- **SSH hangs / kubectl times out:** the home IP probably changed. Security group → edit inbound rules → **My IP**
+  on both rules.
+- **`Host key verification failed`:** the server's fingerprint differs from `~/.ssh/known_hosts`. Expected after
+  terminating an instance and getting the same IP for a new one: `ssh-keygen -R <ip>`, then retry. Unexpected
+  otherwise: stop and find out why.
+- **Upgrade k3s:** change `k3s_version` in `deploy/ansible/roles/k3s/defaults/main.yml` (one minor version at a
+  time), `make cluster`. Keep kubectl within one minor version.
+- **Someone changed the server by hand:** `ansible-playbook site.yml --check --diff` (in `deploy/ansible`) shows the
+  difference without touching anything; `make cluster` puts the repo's version back.
+- **Access:** `~/.kube/setu-k3s.yaml` is the cluster-admin credential (mode 0600). Never commit or share it.
+  On the server: `sudo k3s kubectl …`.
+- **Cost:** stop the instance when not in use (the disk still costs ~$3/month); terminate it when done, and check
+  EC2 → Volumes is empty. A monthly AWS budget alert is set.
+
+---
+
 ## Backups
 
 - **What:** the whole Postgres database, every day (`backup` service, `deploy/docker/backup/backup.sh`).
