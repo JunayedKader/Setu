@@ -1,0 +1,98 @@
+{{- /*
+Redis: the Celery broker and Django's cache. A StatefulSet with one pod and its own disk, so queued tasks survive
+a pod restart (Redis saves snapshots to /data). Plain manifests instead of an operator or a third-party chart:
+one Redis with no replicas needs nothing more, and every line is visible here.
+(Alternatives not taken: the Bitnami Redis chart, whose free images Bitnami stopped publishing in 2025; a Redis
+operator, worth it only for replicas/Sentinel failover.)
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: setu-redis
+  labels:
+    {{- include "setu-data.labels" (dict "root" $ "component" "redis") | nindent 4 }}
+spec:
+  # A normal ClusterIP Service: one stable name and virtual IP, setu-redis.<namespace>:6379.
+  selector:
+    {{- include "setu-data.selector" (dict "root" $ "component" "redis") | nindent 4 }}
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: setu-redis
+  labels:
+    {{- include "setu-data.labels" (dict "root" $ "component" "redis") | nindent 4 }}
+spec:
+  serviceName: setu-redis # StatefulSets need one; it gives the pod a stable DNS name (setu-redis-0.setu-redis)
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "setu-data.selector" (dict "root" $ "component" "redis") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "setu-data.labels" (dict "root" $ "component" "redis") | nindent 8 }}
+    spec:
+      # Don't mount a Kubernetes API token into the pod: Redis never talks to the API, and a stolen token is one
+      # less thing to worry about.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999 # the `redis` user inside the official image (checked: uid=999(redis))
+        runAsGroup: 999
+        fsGroup: 999 # the mounted disk's files belong to this group, so Redis can write /data
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: {{ .Values.redis.image }}
+          # Start redis-server directly: the image's entrypoint would try to chown /data as root first.
+          command:
+            - redis-server
+            - --dir
+            - /data
+            - --maxmemory
+            - {{ .Values.redis.maxmemory | quote }}
+            - --maxmemory-policy
+            - noeviction
+          ports:
+            - name: redis
+              containerPort: 6379
+          securityContext:
+            {{- include "setu-data.containerSecurity" . | nindent 12 }}
+          # Probes: the kubelet runs `redis-cli ping` inside the container.
+          # readiness = "send traffic to me?"; liveness = "am I stuck? restart me". Same check, but liveness waits
+          # longer before acting, so a slow moment doesn't restart a healthy Redis.
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.redis.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  # One PVC per pod, created from this template (named data-setu-redis-0). It outlives the pod: delete the pod
+  # and the new one gets the same disk back. `helm uninstall` leaves it too: deleting data is a separate,
+  # deliberate step (kubectl delete pvc).
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"] # mounted by one node at a time: the normal mode for a disk
+        storageClassName: {{ .Values.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.redis.storageSize }}

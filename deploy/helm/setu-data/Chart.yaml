@@ -1,0 +1,17 @@
+# The data services Setu needs, one release per namespace: PostgreSQL (a CloudNativePG `Cluster`), Redis and
+# SeaweedFS (S3 storage for product photos).
+#
+#   helm upgrade --install setu-data deploy/helm/setu-data -n staging \
+#     -f deploy/helm/setu-data/values-staging.yaml -f deploy/helm/secrets/staging.yaml
+#   (or `make data ENV=staging`, which runs it on the server)
+#
+# Why a chart of its own and not part of the app chart: the app chart runs database migrations as a Helm hook
+# BEFORE the rest of its release is created. A database in that same release wouldn't exist yet when the
+# migration starts. Installed first, as its own release, it's already running. (Decision D1, PLAN.md.)
+apiVersion: v2 # Helm 3+ chart format
+name: setu-data
+description: PostgreSQL (CloudNativePG), Redis and SeaweedFS for one Setu environment
+type: application
+# The chart's own version: bump it when these templates change. (Not the app's version; this chart deploys no
+# app code, so there is no appVersion.)
+version: 0.1.0

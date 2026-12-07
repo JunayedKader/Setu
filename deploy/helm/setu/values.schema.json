@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "$comment": "Helm checks the merged values against this schema BEFORE rendering anything: a wrong or missing value fails `helm install/upgrade/template/lint` with a clear message, instead of a pod that crash-loops later. JSON has no comments, so explanations live in $comment fields.",
+  "type": "object",
+  "required": ["image", "host", "environment", "secrets"],
+  "properties": {
+    "image": {
+      "type": "object",
+      "required": ["repository", "tag"],
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {
+          "$comment": "A full commit SHA, as CI tags images (Phase 12). Rejects `latest`, `main`, short SHAs and typos.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "pullPolicy": {"enum": ["IfNotPresent", "Always", "Never"]}
+      }
+    },
+    "host": {
+      "$comment": "A bare hostname: no scheme, no slash, no port.",
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    },
+    "environment": {"enum": ["staging", "prod"]},
+    "config": {
+      "$comment": "Environment variables: every value must be a string (Kubernetes env values are strings; quote numbers).",
+      "type": "object",
+      "additionalProperties": {"type": "string"}
+    },
+    "secrets": {
+      "type": "object",
+      "required": ["djangoSecretKey", "fakePaymentWebhookSecret"],
+      "properties": {
+        "djangoSecretKey": {
+          "$comment": "Django signs sessions, CSRF tokens and order links with it. 50+ characters, like Django's own generated keys.",
+          "type": "string",
+          "minLength": 50
+        },
+        "fakePaymentWebhookSecret": {"type": "string", "minLength": 20},
+        "sslcommerzStoreId": {"type": "string"},
+        "sslcommerzStorePassword": {"type": "string"}
+      }
+    },
+    "web": {
+      "type": "object",
+      "properties": {
+        "replicas": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}

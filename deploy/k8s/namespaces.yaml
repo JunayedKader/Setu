@@ -1,0 +1,23 @@
+# The two app environments on the k3s cluster (SPEC §6), applied by `make platform`.
+#
+# A namespace is a folder for Kubernetes objects: names only have to be unique inside one, so staging and prod can
+# both have a Deployment called `setu-web` without clashing. Quotas, access rights (RBAC) and network rules can be
+# set per namespace (Phase 17). It is NOT a security wall by itself: without NetworkPolicies, pods in different
+# namespaces can still reach each other.
+#
+# Written as a file instead of `kubectl create namespace` (or Helm's --create-namespace) so the labels are part
+# of the repo and `kubectl apply` can re-run safely: apply means "make it look like this", create fails if it
+# exists.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: staging
+  labels:
+    setu.io/environment: staging
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: prod
+  labels:
+    setu.io/environment: prod

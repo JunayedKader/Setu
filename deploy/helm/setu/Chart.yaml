@@ -1,0 +1,15 @@
+# The Setu app: web (Gunicorn), worker and beat (Celery) from ONE image, plus the database migration that runs
+# before every install/upgrade, and the HTTPRoute that sends gateway traffic to web.
+#
+#   helm upgrade --install setu deploy/helm/setu -n staging \
+#     -f deploy/helm/setu/values-staging.yaml -f deploy/helm/secrets/staging.yaml --set host=<hostname>
+#   (or `make app ENV=staging`, which runs it on the server)
+#
+# Needs the setu-data release in the same namespace first: it reads the database URL from the Secret
+# CloudNativePG made (setu-db-app) and the S3 keys from setu-s3.
+apiVersion: v2
+name: setu
+description: Setu e-commerce app (Django + Celery) for one environment
+type: application
+version: 0.1.0 # the chart's own version: bump when the templates change
+# No appVersion: the app version IS the image tag (a commit SHA), set per environment in values-<env>.yaml.

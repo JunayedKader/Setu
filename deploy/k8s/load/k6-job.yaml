@@ -1,0 +1,65 @@
+# k6 inside the cluster (Phase 14), run by `make load-k8s SCRIPT=<file in tests/load>`.
+#
+# Why inside: from the laptop, every request crosses the slow Dhaka → us-east-1 link (~250 ms round trip,
+# ~30 KB/s), which would measure the link, not the shop. Inside, k6 goes through the same front door as a visitor
+# (Traefik → HTTPRoute → setu-web), just without the internet in between. SPEC §4 wants the p95 measured "from
+# inside the AWS region".
+#
+# The Makefile fills in __NAME__, __SCRIPT__ and __HOST__ with sed before applying (a Job is a one-off; a template
+# engine would be overkill), and creates the ConfigMap k6-scripts from tests/load/.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: __NAME__
+  labels:
+    app.kubernetes.io/name: k6
+    app.kubernetes.io/part-of: setu
+spec:
+  backoffLimit: 0 # a load test is never retried: a second run would hide the first one's result
+  ttlSecondsAfterFinished: 3600 # cleaned up an hour after it ends (its log is read right away)
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: k6
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 12345 # the k6 image's own user
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: k6
+          image: grafana/k6:2.4.0 # the same pinned version as `make load` (Phase 11)
+          args: ["run", "/scripts/__SCRIPT__"]
+          env:
+            # Traefik's Service inside the cluster: the gateway itself, not the app's Service, so the test covers
+            # the whole path a visitor's request takes.
+            - name: BASE_URL
+              value: https://traefik.kube-system.svc
+            # The shop's hostname: Traefik routes by it (HTTPRoute hostnames), Django checks it (ALLOWED_HOSTS).
+            - name: HOST_HEADER
+              value: __HOST__
+            # The certificate is issued for *.sslip.io, not for traefik.kube-system.svc; skip the name check
+            # (traffic still encrypted). Not needed once requests use the real hostname with a trusted cert.
+            - name: K6_INSECURE_SKIP_TLS_VERIFY
+              value: "true"
+            - name: K6_NO_USAGE_REPORT
+              value: "true"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 200m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: scripts
+          configMap: {name: k6-scripts}
+        - name: tmp
+          emptyDir: {}

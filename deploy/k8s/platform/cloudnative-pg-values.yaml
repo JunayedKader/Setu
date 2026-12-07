@@ -1,0 +1,24 @@
+# Values for the CloudNativePG OPERATOR (chart cloudnative-pg 0.29.2, operator 1.30.2), installed by `make platform`.
+#
+# The operator is installed ONCE per cluster, in its own namespace (cnpg-system), and watches every namespace for
+# `Cluster` objects. Our `setu-data` chart then creates one small `Cluster` object in staging and one in prod, and
+# the operator does the work: the Postgres pod and its disk, the database and user, a random password in a Secret,
+# and the Services to connect to.
+# (Alternatives not taken: a plain Postgres StatefulSet written by hand, which knows nothing about backups,
+# failover or safe restarts; the Bitnami Postgres chart, whose free images Bitnami stopped publishing in 2025.)
+#
+# Only what differs from the chart's defaults is set here. Everything else (CRDs, webhook, RBAC, a non-root
+# read-only security context) is the chart's default: `helm show values cloudnative-pg --repo
+# https://cloudnative-pg.github.io/charts --version 0.29.2` prints them all.
+
+# The chart sets no requests or limits by default. On a 4 GiB node every pod should declare what it needs, so the
+# scheduler can plan and one runaway pod can't starve the others. The operator idles at roughly 50-80 MiB.
+resources:
+  requests:
+    cpu: 50m # 50 millicores = 5% of one CPU core, reserved for it
+    memory: 96Mi
+  limits:
+    # No CPU limit on purpose: a CPU limit throttles the pod even when the node is idle. Requests already give
+    # each pod its fair share when the CPU is busy. Memory can't be shared that way: over the limit the pod is
+    # killed (OOMKilled) instead of slowing the whole node down.
+    memory: 256Mi

@@ -19,7 +19,7 @@ RUN     := $(COMPOSE) run --rm web
 # stop `make test` from running.
 .PHONY: help up down logs test lint fmt audit migrate seed erd shell \
         backup restore-test restore perf-up load-smoke load image scan \
-        cluster cluster-check ansible-lint
+        cluster cluster-check ansible-lint deploy-sync platform data app load-k8s backup-k8s restore-test-k8s
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-13s %s\n", $$1, $$2}'
@@ -174,3 +174,120 @@ cluster-check: ## Re-run the playbook; fail unless it changes nothing (idempoten
 # uvx runs a pinned ansible-lint in a throwaway environment (nothing installed for good).
 ansible-lint: ## Lint the Ansible playbook and roles (ansible-lint, pinned)
 	cd $(ANSIBLE_DIR) && uvx --from $(ANSIBLE_LINT) --with $(ANSIBLE_CORE) ansible-lint site.yml
+
+# -----------------------------------------------------------------------------
+# Platform (Phase 14): what the cluster needs before any app is installed:
+# the staging/prod namespaces and the CloudNativePG operator.
+#
+# These commands run ON THE SERVER, not on the laptop: the link from Dhaka to
+# us-east-1 moves only ~30 KB/s, and kubectl/helm download megabytes of API
+# schema before they apply anything (they time out). On the server the API is
+# local. The laptop sends only the repo's deploy/ folder (a few KB, rsync) and
+# the command (ssh). Helm and the ubuntu user's kubeconfig on the server come
+# from the Ansible role cluster_tools (`make cluster`).
+# Small reads (kubectl get/logs) still work from the laptop with
+# ~/.kube/setu-k3s.yaml.
+#
+# `helm upgrade --install` = install if missing, upgrade if present, so it is
+# safe to re-run (the Helm equivalent of Ansible's idempotency).
+# `--repo URL` instead of `helm repo add`: nothing is stored in Helm's local
+# config, and the chart's source is visible right here.
+# `--wait` returns only when the operator's pod is Ready.
+# Argo CD takes this over in Phase 15.
+# -----------------------------------------------------------------------------
+SSH_KEY         := $(HOME)/.ssh/setu_ec2
+REMOTE          := ubuntu@$${SETU_NODE_IP}
+# Connection sharing: the first ssh/rsync opens one connection and keeps it for 60 s; the following ones reuse
+# it. Without it, `make platform` and friends open several connections in a few seconds, and the server's ufw
+# `limit` rule on port 22 (6 connections in 30 s, Phase 13) blocks the laptop for a while ("Connection refused").
+# Ansible does the same by default (ControlPersist), which is why `make cluster` never trips it.
+SSH_OPTS        := -i $(SSH_KEY) -o StrictHostKeyChecking=accept-new \
+                   -o ControlMaster=auto -o ControlPath=$(HOME)/.ssh/cm-%r@%h:%p -o ControlPersist=60s
+REMOTE_SSH      := ssh $(SSH_OPTS) $(REMOTE)
+REMOTE_DIR      := setu
+# Start of every remote command. The ubuntu user's kubeconfig (cluster_tools role); set explicitly so it never
+# depends on which kubectl is on the PATH. (`:=` expands right away, so REMOTE_DIR must be defined above.)
+REMOTE_ENV      := set -eu; export KUBECONFIG=$$HOME/.kube/config; cd $(REMOTE_DIR)
+CNPG_CHART_REPO := https://cloudnative-pg.github.io/charts
+CNPG_CHART_VER  := 0.29.2
+# Remote shell snippet: wait until Job $$J has finished, successfully OR not. (`kubectl wait
+# --for=condition=complete` alone waits until its timeout when the Job fails: a failed Job never completes.)
+JOB_WAIT        := for i in $$(seq 1 200); do \
+                     kubectl -n $(ENV) get job $$J -o jsonpath="{.status.conditions[*].type}" | grep -qE "Complete|Failed" && break; \
+                     sleep 3; done
+
+# Copy deploy/ (and the k6 scripts) to ~/setu on the server, same paths as in the repo.
+# --delete removes files deleted here, so the server never runs a stale file.
+# --mkpath creates ~/setu/deploy on a fresh server (rsync otherwise makes only the last folder).
+deploy-sync: ## Copy deploy/ and tests/load/ to the server (~/setu) for the remote helm/kubectl targets
+	@test -n "$${SETU_NODE_IP:-}" || { echo "Set SETU_NODE_IP=<server public IP> first."; exit 1; }
+	rsync -az --delete --mkpath --chmod=D700,F600 -e "ssh $(SSH_OPTS)" \
+	  deploy/ $(REMOTE):$(REMOTE_DIR)/deploy/
+	rsync -az --delete --mkpath --chmod=D700,F600 -e "ssh $(SSH_OPTS)" \
+	  tests/load/ $(REMOTE):$(REMOTE_DIR)/tests/load/
+
+platform: deploy-sync ## Create the staging/prod namespaces and install the CloudNativePG operator (safe to re-run)
+	$(REMOTE_SSH) '$(REMOTE_ENV); \
+	  kubectl apply -f deploy/k8s/namespaces.yaml; \
+	  helm upgrade --install cnpg cloudnative-pg --repo $(CNPG_CHART_REPO) \
+	    --version $(CNPG_CHART_VER) --namespace cnpg-system --create-namespace \
+	    -f deploy/k8s/platform/cloudnative-pg-values.yaml --wait --timeout 5m; \
+	  kubectl -n cnpg-system get pods'
+
+# The data services of one environment: `make data ENV=staging` (or ENV=prod).
+# Values: the chart's defaults, then values-<env>.yaml, then the secrets file;
+# a later -f wins over an earlier one.
+# No `helm --wait` here: it also waits for every PVC to be Bound, and k3s's
+# local-path disks bind only when a pod first mounts them. The backups PVC's
+# first user is the 02:00 CronJob, so --wait would hang until it timed out.
+# Instead: Helm waits for its hooks (the bucket Job waits for SeaweedFS by
+# itself), then kubectl waits for exactly what matters.
+ENV ?= staging
+data: deploy-sync ## Install/upgrade Postgres, Redis and SeaweedFS in namespace ENV (default staging)
+	@test -f deploy/helm/secrets/$(ENV).yaml || { echo "Missing deploy/helm/secrets/$(ENV).yaml (see staging.example.yaml)."; exit 1; }
+	$(REMOTE_SSH) '$(REMOTE_ENV); \
+	  helm upgrade --install setu-data deploy/helm/setu-data --namespace $(ENV) \
+	    -f deploy/helm/setu-data/values-$(ENV).yaml -f deploy/helm/secrets/$(ENV).yaml \
+	    --set-file backup.script=deploy/docker/backup/backup.sh \
+	    --timeout 10m; \
+	  kubectl -n $(ENV) wait --for=condition=Ready cluster/setu-db --timeout=10m; \
+	  kubectl -n $(ENV) rollout status statefulset/setu-redis --timeout=5m; \
+	  kubectl -n $(ENV) rollout status statefulset/setu-seaweedfs --timeout=5m; \
+	  kubectl -n $(ENV) get cluster,statefulset,cronjob,pod,pvc'
+
+# Run the daily backup / the weekly restore test NOW, as a one-off Job made from
+# the CronJob's own template (exactly what the schedule would run), then show
+# its log. Backups land on the PVC setu-backups in namespace ENV.
+# k6 inside the cluster against ENV's hostname (deploy/k8s/load/k6-job.yaml).
+#   make load-k8s SCRIPT=rollout.js   zero-downtime test: 0 failed requests allowed
+#   make load-k8s SCRIPT=load.js      SPEC p95 test (50 users, ~5 min)
+SCRIPT ?= smoke.js
+load-k8s: deploy-sync ## Run a k6 script from tests/load inside the cluster (SCRIPT=..., ENV=...)
+	$(REMOTE_SSH) '$(REMOTE_ENV); J=k6-$$(date +%s); \
+	  kubectl -n $(ENV) create configmap k6-scripts --from-file=tests/load --dry-run=client -o yaml | kubectl -n $(ENV) apply -f - >/dev/null; \
+	  sed -e "s/__NAME__/$$J/" -e "s/__SCRIPT__/$(SCRIPT)/" -e "s/__HOST__/'"$(APP_HOST)"'/" deploy/k8s/load/k6-job.yaml | kubectl -n $(ENV) apply -f -; \
+	  $(JOB_WAIT); kubectl -n $(ENV) logs job/$$J | tail -45'
+
+backup-k8s: ## Take a Postgres backup now in namespace ENV (k3s)
+	$(REMOTE_SSH) '$(REMOTE_ENV); J=setu-backup-manual-$$(date +%s); \
+	  kubectl -n $(ENV) create job $$J --from=cronjob/setu-backup; \
+	  $(JOB_WAIT); kubectl -n $(ENV) logs job/$$J'
+
+restore-test-k8s: ## Restore the newest backup into a throwaway Postgres and check every row count (k3s)
+	$(REMOTE_SSH) '$(REMOTE_ENV); J=setu-restore-test-manual-$$(date +%s); \
+	  kubectl -n $(ENV) create job $$J --from=cronjob/setu-restore-test; \
+	  $(JOB_WAIT); kubectl -n $(ENV) logs job/$$J -c restore-test'
+
+# The app itself in namespace ENV (needs `make data ENV=...` first).
+# The host is the sslip.io name with the server's IP inside, for example
+# staging-3-95-216-9.sslip.io. Computed here because the IP changes on every
+# stop/start, so nothing in the repo has to be edited for a new IP.
+# --wait: return once the new pods are Ready (the migrate hook ran before them).
+APP_HOST = $(ENV)-$$(echo $${SETU_NODE_IP} | tr . -).sslip.io
+app: deploy-sync ## Install/upgrade the app (web, worker, beat, migrations) in namespace ENV (default staging)
+	@test -f deploy/helm/secrets/$(ENV).yaml || { echo "Missing deploy/helm/secrets/$(ENV).yaml (see staging.example.yaml)."; exit 1; }
+	$(REMOTE_SSH) '$(REMOTE_ENV); \
+	  helm upgrade --install setu deploy/helm/setu --namespace $(ENV) \
+	    -f deploy/helm/setu/values-$(ENV).yaml -f deploy/helm/secrets/$(ENV).yaml \
+	    --set host='"$(APP_HOST)"' $(HELM_EXTRA) --wait --timeout 10m; \
+	  kubectl -n $(ENV) get deploy,pod -l app.kubernetes.io/name=setu'

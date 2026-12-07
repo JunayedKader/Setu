@@ -1,0 +1,123 @@
+{{- /*
+web: Django served by Gunicorn (the image's default command, settings from gunicorn.conf.py).
+A Deployment: the pods are interchangeable and keep no data (that lives in Postgres, Redis and SeaweedFS), so
+any pod can be replaced at any time.
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: setu-web
+  labels:
+    {{- include "setu.labels" (dict "root" $ "component" "web") | nindent 4 }}
+spec:
+  # Only pods that pass their readiness probe are listed behind this Service.
+  selector:
+    {{- include "setu.selector" (dict "root" $ "component" "web") | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: setu-web
+  labels:
+    {{- include "setu.labels" (dict "root" $ "component" "web") | nindent 4 }}
+spec:
+  replicas: {{ .Values.web.replicas }}
+  # Rolling upgrade: start one extra new pod (maxSurge 1) and remove an old one only after a new one is Ready
+  # (maxUnavailable 0). Capacity never drops below `replicas` during an upgrade.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "setu.selector" (dict "root" $ "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "setu.labels" (dict "root" $ "component" "web") | nindent 8 }}
+      annotations:
+        {{- include "setu.configChecksums" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false # the app never calls the Kubernetes API
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      # On delete, Kubernetes runs preStop (5 s), THEN sends SIGTERM, then waits for the rest of this period before
+      # SIGKILL. Must cover preStop + Gunicorn's graceful_timeout (5 + 30 s), so running requests can finish.
+      terminationGracePeriodSeconds: 40
+      containers:
+        - name: web
+          image: {{ include "setu.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # No `command`: the image's CMD is `gunicorn config.wsgi:application`.
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: setu-web
+          {{- include "setu.appEnv" . | nindent 10 }}
+          ports:
+            - name: http
+              containerPort: 8000
+          # Zero-downtime shutdown. When a pod is deleted, two things start AT THE SAME TIME: the pod gets SIGTERM
+          # (Gunicorn stops accepting), and the pod is removed from the Service's endpoints, which Traefik learns
+          # about a moment LATER. In that gap Traefik still sends requests to a pod that no longer accepts them.
+          # Measured (Phase 14, k6 rollout.js, 20 users, helm upgrade mid-run): without this, 36 of 12,899
+          # requests failed (one hung 30 s); with it, 0 of 15,765.
+          # preStop runs BEFORE SIGTERM: the pod keeps serving for 5 s while everyone stops sending to it.
+          # `sleep` is Kubernetes' own action (no `sleep` binary needed in the image).
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          # Three probes, three questions the kubelet asks:
+          #  startup:   "has it finished starting?"  Until it passes, the other two are paused, so a slow first
+          #             start (imports, first DB connection) isn't mistaken for a hang. Up to 30 × 2 s = 60 s.
+          #  readiness: "may it get traffic?"  /readyz checks Postgres and Redis. Failing → removed from the
+          #             Service (no traffic) but NOT restarted: a database blip shouldn't restart every pod.
+          #  liveness:  "is it stuck?"  /healthz checks only the process. Failing 3× → container restarted.
+          # The Host header: Django rejects requests for hosts not in ALLOWED_HOSTS (400). The kubelet calls the
+          # pod's IP, so the probes send the real hostname instead.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: {{ .Values.host }}
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: {{ .Values.host }}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: {{ .Values.host }}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            {{- include "setu.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            # The only writable place: Gunicorn's worker files and the Prometheus multiprocess folder.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

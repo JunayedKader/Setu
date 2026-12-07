@@ -1,0 +1,209 @@
+{{- /*
+Daily Postgres backups and a weekly restore test, with the Phase 11 script (replaces Compose's `backup` service).
+
+  CronJob setu-backup        daily: `backup.sh once` → a .dump + .counts pair on the PVC setu-backups
+  CronJob setu-restore-test  weekly: newest backup → a FRESH, empty Postgres running beside the script in the same
+                             pod → compare every table's row count with the counts recorded at backup time
+Run either one now:  make backup-k8s / make restore-test-k8s  (kubectl create job --from=cronjob/...).
+
+Why the restore test brings its own Postgres: the script needs createdb/dropdb, and the app's database user
+(made by CloudNativePG) deliberately can't do that. Restoring into a throwaway server is also the honest test:
+it's what a real disaster restore looks like (new server, nothing but the backup file), and the live database is
+never touched.
+
+(Alternative not taken, for now: CloudNativePG's own backups (WAL archiving to S3, point-in-time recovery). Its
+Barman Cloud plugin needs cert-manager, which arrives in Phase 15. Both write to this node's disk until Velero
+copies volumes off the server in Phase 17.)
+*/ -}}
+{{- $script := required "backup.script is required: pass --set-file backup.script=deploy/docker/backup/backup.sh" .Values.backup.script -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: setu-backup-script
+  labels:
+    {{- include "setu-data.labels" (dict "root" $ "component" "backup") | nindent 4 }}
+data:
+  backup.sh: |
+    {{- $script | nindent 4 }}
+---
+# The backups' own disk. `resource-policy: keep`: `helm uninstall` leaves it (and the backups on it) alone.
+# Deleting backups must be a deliberate `kubectl delete pvc setu-backups`, never a side effect.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: setu-backups
+  labels:
+    {{- include "setu-data.labels" (dict "root" $ "component" "backup") | nindent 4 }}
+  annotations:
+    "helm.sh/resource-policy": keep
+spec:
+  accessModes: ["ReadWriteOnce"] # one NODE at a time; both CronJobs' pods run on the same (only) node
+  storageClassName: {{ .Values.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.backup.storageSize }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: setu-backup
+  labels:
+    {{- include "setu-data.labels" (dict "root" $ "component" "backup") | nindent 4 }}
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  timeZone: {{ .Values.backup.timeZone }}
+  # Never two backups at once (a slow one still running when the next is due): skip the new one.
+  concurrencyPolicy: Forbid
+  # If the cluster was down at 02:00, still run when it's back, up to 6 hours late.
+  startingDeadlineSeconds: 21600
+  # Keep the last 3 successful and 3 failed runs, so their logs can be read.
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            {{- include "setu-data.labels" (dict "root" $ "component" "backup") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999 # the `postgres` user of the image; the script needs no root
+            runAsGroup: 999
+            fsGroup: 999 # the backups disk becomes writable for this group
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: {{ .Values.backup.image }}
+              command: ["bash", "/opt/backup/backup.sh", "once"]
+              env:
+                # libpq reads these. The app's user and password come from CloudNativePG's Secret, like the app.
+                - name: PGHOST
+                  value: setu-db-rw
+                - name: PGDATABASE
+                  value: {{ .Values.postgres.database }}
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef: {name: setu-db-app, key: username}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: setu-db-app, key: password}
+                - name: BACKUP_DIR
+                  value: /backups
+                - name: BACKUP_KEEP_DAYS
+                  value: {{ .Values.backup.keepDays | quote }}
+              securityContext:
+                {{- include "setu-data.containerSecurity" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.backup.resources | nindent 16 }}
+              volumeMounts:
+                - {name: script, mountPath: /opt/backup, readOnly: true}
+                - {name: backups, mountPath: /backups}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: script
+              configMap: {name: setu-backup-script, defaultMode: 0555}
+            - name: backups
+              persistentVolumeClaim: {claimName: setu-backups}
+            - name: tmp
+              emptyDir: {}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: setu-restore-test
+  labels:
+    {{- include "setu-data.labels" (dict "root" $ "component" "restore-test") | nindent 4 }}
+spec:
+  schedule: {{ .Values.backup.restoreTestSchedule | quote }}
+  timeZone: {{ .Values.backup.timeZone }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 21600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            {{- include "setu-data.labels" (dict "root" $ "component" "restore-test") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile:
+              type: RuntimeDefault
+          # A NATIVE SIDECAR: an init container with restartPolicy Always keeps running next to the main
+          # container, and Kubernetes stops it once the main container is done, so the Job can complete.
+          # Its startupProbe must pass before the main container starts: the script never sees a Postgres that
+          # isn't ready yet.
+          initContainers:
+            - name: scratch-postgres
+              image: {{ .Values.backup.image }}
+              restartPolicy: Always
+              args: ["-c", "listen_addresses=127.0.0.1"] # only this pod can connect
+              env:
+                # `trust` = no password, acceptable ONLY because it listens on the pod's localhost and holds a
+                # copy that is thrown away with the pod.
+                - name: POSTGRES_HOST_AUTH_METHOD
+                  value: trust
+                # A subfolder, so the postgres user creates and owns it (initdb insists on owning PGDATA).
+                - name: PGDATA
+                  value: /var/lib/postgresql/data/pgdata
+              startupProbe:
+                exec:
+                  command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+                periodSeconds: 2
+                failureThreshold: 60
+              securityContext:
+                {{- include "setu-data.containerSecurity" . | nindent 16 }}
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {memory: 384Mi}
+              volumeMounts:
+                - {name: scratch-data, mountPath: /var/lib/postgresql/data}
+                - {name: scratch-run, mountPath: /var/run/postgresql}
+                - {name: tmp, mountPath: /tmp}
+          containers:
+            - name: restore-test
+              image: {{ .Values.backup.image }}
+              command: ["bash", "/opt/backup/backup.sh", "restore-test"]
+              env:
+                - name: PGHOST
+                  value: 127.0.0.1 # the sidecar, NOT the live database
+                - name: PGUSER
+                  value: postgres
+                - name: PGDATABASE # the script names its scratch database after this: setu_restore_test
+                  value: {{ .Values.postgres.database }}
+                - name: BACKUP_DIR
+                  value: /backups
+              securityContext:
+                {{- include "setu-data.containerSecurity" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.backup.resources | nindent 16 }}
+              volumeMounts:
+                - {name: script, mountPath: /opt/backup, readOnly: true}
+                - {name: backups, mountPath: /backups, readOnly: true} # a test never changes the backups
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: script
+              configMap: {name: setu-backup-script, defaultMode: 0555}
+            - name: backups
+              persistentVolumeClaim: {claimName: setu-backups}
+            - name: scratch-data
+              emptyDir: {}
+            - name: scratch-run
+              emptyDir: {}
+            - name: tmp
+              emptyDir: {}

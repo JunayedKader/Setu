@@ -1,0 +1,59 @@
+{{- /*
+HTTPRoute (Gateway API): this app's request to the shared Gateway. "Traffic for this hostname goes to these
+Services." The platform owns the Gateway (ports, certificate); the app owns only its routes. The Gateway allows
+routes from any namespace (namespacePolicy: All in the Traefik config), so no extra permission object is needed.
+
+Rules are matched most-specific first (a longer path prefix beats "/"), whatever their order here.
+*/ -}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: setu
+  labels:
+    {{- include "setu.labels" (dict "root" $ "component" "route") | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ .Values.gateway.name }}
+      namespace: {{ .Values.gateway.namespace }}
+      sectionName: {{ .Values.gateway.listener }} # attach to this one listener of the Gateway
+  hostnames:
+    - {{ .Values.host | quote }}
+  rules:
+    # 1. Product photos: /media/<key> → the media bucket in SeaweedFS, the same route nginx has in Compose.
+    #    Same origin as the shop, so no CORS and no second hostname. GET only: any other method (PUT, DELETE,
+    #    HEAD) doesn't match here, falls through to rule 2, and Django answers 404. Uploads never come this way;
+    #    Django writes to SeaweedFS directly with its key. (SeaweedFS also refuses anonymous writes: 403.)
+    #    One match only: the Gateway API allows a path rewrite (below) only on a rule with exactly one PathPrefix
+    #    match, so GET + HEAD as two matches was rejected by the API server.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /media/
+          method: GET
+      filters:
+        # /media/products/a.jpg → /setu-media/products/a.jpg (S3 path style: /<bucket>/<key>).
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /{{ .Values.config.S3_BUCKET }}/
+        # Keys are unique (Django never overwrites a stored file), so browsers may cache photos for a day.
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Cache-Control
+                value: public, max-age=86400
+      backendRefs:
+        - name: setu-seaweedfs # a Service of the setu-data release, same namespace
+          port: 8333
+
+    # 2. Everything else → Django. /metrics isn't excluded here: Django itself answers 404 to any request with
+    #    X-Forwarded-For, which Traefik always adds (config/observability/metrics.py). Prometheus scrapes the pods
+    #    directly (Phase 16).
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: setu-web
+          port: 80

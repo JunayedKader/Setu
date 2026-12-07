@@ -1,0 +1,4 @@
+# setu-data in the `staging` namespace. Only what differs from values.yaml goes here.
+# Nothing yet: staging uses the slim defaults. (Kept as a file so `make data ENV=staging` and Argo CD in Phase 15
+# have the same per-environment slot as prod.)
+{}

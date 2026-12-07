@@ -1,0 +1,79 @@
+{{- /*
+Create the media bucket once SeaweedFS is up. Compose's `weed mini -bucket=` flag doesn't exist for `weed server`,
+and SeaweedFS's auto-create works only for admin identities (the app's key deliberately isn't one).
+
+A Helm HOOK: `post-install,post-upgrade` = run after the release's other objects have been sent. Helm waits for
+the Job to finish before reporting success. It's safe on every upgrade: the script first lists the buckets and
+creates the bucket only if it's missing.
+hook-delete-policy: delete the previous Job before creating the new one (Job specs can't be changed in place), and
+delete it again once it succeeded; a failed Job stays, so its logs can be read.
+*/ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: setu-seaweedfs-bucket
+  labels:
+    {{- include "setu-data.labels" (dict "root" $ "component" "seaweedfs") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2 # the script waits by itself; a failure after that is a real problem, not a slow start
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        {{- include "setu-data.labels" (dict "root" $ "component" "seaweedfs-bucket") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: create-bucket
+          image: {{ .Values.seaweedfs.image }}
+          # `weed shell` is SeaweedFS's admin console; commands come in on stdin.
+          command:
+            - sh
+            - -ec
+            - |
+              # NOTE: `weed shell` exits 0 even when it can't connect or a command fails, so every step below
+              # checks the OUTPUT, never the exit code. (Learned the hard way: the first version "succeeded"
+              # without creating anything.)
+              BUCKET="{{ .Values.seaweedfs.bucket }}"
+              shell() { echo "$1" | weed shell -master=setu-seaweedfs:9333 -filer=setu-seaweedfs:8888 2>&1; }
+              listed() { shell "s3.bucket.list" | grep -qw "$BUCKET"; }
+              # Wait until the master answers (up to ~3 minutes on a first install: image pull + start).
+              i=0
+              while shell "s3.bucket.list" | grep -qiE "cannot connect|error"; do
+                i=$((i+1)); [ "$i" -ge 36 ] && { shell "s3.bucket.list"; exit 1; }
+                sleep 5
+              done
+              if listed; then
+                echo "bucket $BUCKET already exists"
+              else
+                shell "s3.bucket.create -name $BUCKET"
+                listed || { echo "bucket $BUCKET was NOT created"; exit 1; }
+                echo "bucket $BUCKET created"
+              fi
+          env:
+            - name: HOME # weed shell may keep settings in $HOME; the root filesystem is read-only
+              value: /tmp
+          securityContext:
+            {{- include "setu-data.containerSecurity" . | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,49 @@
+{{- /*
+Database migrations, as a pre-install/pre-upgrade HOOK (weight 0, after the ConfigMap and Secret at -10).
+
+Order on `helm upgrade`:  ConfigMap + Secret → THIS JOB (Helm waits until it succeeds) → new web/worker/beat pods.
+If the migration fails, Helm stops: the old pods keep running on the old schema, nothing half-deployed.
+That's also why migrations must be backwards-compatible (expand → deploy → contract, docs/runbook.md): during the
+rolling upgrade, OLD pods run against the NEW schema for a minute.
+
+(Alternatives not taken: an initContainer in the web pods, which runs once per pod, so 2 replicas = 2 migrations
+racing each other; running migrate at container start, same problem, and a slow migration fails the probes.)
+*/ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: setu-migrate
+  labels:
+    {{- include "setu.labels" (dict "root" $ "component" "migrate") | nindent 4 }}
+  annotations:
+    {{- include "setu.preHook" (dict "weight" 0) | nindent 4 }}
+spec:
+  # Retry twice (e.g. the database restarting at that moment), then give up and fail the upgrade.
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        {{- include "setu.labels" (dict "root" $ "component" "migrate") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "setu.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "manage.py", "migrate", "--noinput"]
+          {{- include "setu.appEnv" . | nindent 10 }}
+          securityContext:
+            {{- include "setu.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

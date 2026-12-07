@@ -1,0 +1,7 @@
+# setu-data in the `prod` namespace. Only what differs from values.yaml.
+
+backup:
+  # Half an hour after staging's backup, so the two never run at the same moment on the one node.
+  schedule: "30 2 * * *"
+  restoreTestSchedule: "30 3 * * 0"
+  keepDays: 14 # prod keeps two weeks; staging's data is disposable

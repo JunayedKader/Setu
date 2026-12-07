@@ -1,0 +1,92 @@
+# Default values for setu-data. Per-environment files (values-staging.yaml, values-prod.yaml) override only what
+# differs, and the secrets file (deploy/helm/secrets/<env>.yaml, never committed) adds the keys.
+#
+# Sizes are for the "slim setup": a single t3.medium (4 GiB RAM) holds k3s, both environments and the app.
+# Requests = what the scheduler reserves for the pod; limits.memory = where the pod is killed (OOMKilled).
+# No CPU limits on purpose (see deploy/k8s/platform/cloudnative-pg-values.yaml).
+
+# The storage class turns a PersistentVolumeClaim into a real disk. k3s's `local-path` = a folder on the node's
+# own disk (/var/lib/rancher/k3s/storage). Fine for one node; the data lives and dies with that server.
+# (AKS in Phase 18 uses managed Azure disks instead: only this value changes.)
+storageClass: local-path
+
+# --- PostgreSQL (a CloudNativePG `Cluster`; the operator does the rest) -------------------------------------------
+postgres:
+  # CloudNativePG's own Postgres images (the operator expects their layout). 16.16 = the same Postgres as Compose.
+  # `minimal`: Postgres only, without extra extensions; fewer packages = fewer CVEs. The date part is the image
+  # build; pinned, so a re-deploy never picks up a different image by surprise.
+  image: ghcr.io/cloudnative-pg/postgresql:16.16-202612070809-minimal-trixie
+  # One instance = one Postgres server, no replica. CloudNativePG could run 3 (a primary + 2 replicas with
+  # automatic failover) by changing this number, but on one node that buys nothing.
+  instances: 1
+  database: setu
+  owner: setu # the app's database user; its random password lands in the Secret <name>-app
+  storageSize: 2Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  # postgresql.conf settings. CloudNativePG picks safe defaults for the rest.
+  parameters:
+    shared_buffers: 64MB # Postgres's own cache; ~1/4 of the memory request
+    max_connections: "50" # web (2 pods × 2 workers) + worker + beat + migrations use ~15
+
+# --- Backups (SPEC §4: daily Postgres backups, restore tested) --------------------------------------------------
+# The Phase 11 script (deploy/docker/backup/backup.sh), the same file Compose uses. Helm can only read files inside
+# a chart, so the Makefile passes it in: `--set-file backup.script=deploy/docker/backup/backup.sh`. One copy of
+# the script, two environments. (Argo CD's `fileParameters` does the same in Phase 15.)
+backup:
+  script: ""
+  # The postgres image, for its client tools only (pg_dump, pg_restore, psql). Same major version as the server,
+  # and the same image Compose's backup service uses.
+  image: postgres:16.16-trixie
+  # Cron syntax: minute hour day-of-month month day-of-week, read in `timeZone` (not the node's UTC clock).
+  timeZone: Asia/Dhaka
+  schedule: "0 2 * * *" # every day at 02:00 Dhaka time, when the shop is quietest
+  restoreTestSchedule: "0 3 * * 0" # every Sunday at 03:00: proves the newest backup actually restores
+  keepDays: 7
+  storageSize: 1Gi
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+# --- Redis (Celery broker + Django cache) -------------------------------------------------------------------------
+redis:
+  image: redis:7.4.12-bookworm # the same image as Compose
+  storageSize: 512Mi
+  # Redis keeps everything in memory. Without a cap it grows until the container's memory limit and is killed.
+  # `noeviction`: when full, refuse new writes instead of silently deleting keys. Deleting is fine for a cache,
+  # but not for a broker: an evicted key could be a queued task (an order email, a refund). Refused writes are
+  # loud errors; lost tasks are silent.
+  maxmemory: 96mb
+  resources:
+    requests:
+      cpu: 25m
+      memory: 48Mi
+    limits:
+      memory: 128Mi # maxmemory + Redis's own overhead
+
+# --- SeaweedFS (S3 API for product photos) ------------------------------------------------------------------------
+seaweedfs:
+  image: chrislusf/seaweedfs:4.56 # the same image as Compose
+  bucket: setu-media # must match the app's S3_BUCKET and the gateway's /media/ route
+  storageSize: 3Gi
+  # SeaweedFS stores files in "volumes" (big container files). The default volume size is 30 GiB and up to 10 of
+  # them: far beyond a 30 GB server disk. 512 MiB volumes, as many as the disk allows (0 = auto).
+  volumeSizeLimitMB: 512
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      memory: 384Mi
+  # The app's S3 key pair. No defaults: they come from deploy/helm/secrets/<env>.yaml (`required` fails the
+  # install if they're missing, instead of starting with an empty key).
+  s3:
+    accessKey: ""
+    secretKey: ""
