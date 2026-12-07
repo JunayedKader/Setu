@@ -17,4 +17,6 @@
   roles:
     - base # OS hardening: SSH keys only, firewall, fail2ban, automatic security updates, timezone
     - k3s # install a pinned k3s, open its firewall ports, wait until the node is Ready
+    - gateway # web traffic in: ports 80/443, a TLS certificate, Traefik's shared Gateway (Phase 14)
+    - cluster_tools # pinned Helm + a kubeconfig for the ubuntu user: cluster commands run ON the server (Phase 14)
     - kubeconfig # copy cluster access to the laptop: ~/.kube/setu-k3s.yaml
