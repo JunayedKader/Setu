@@ -1,0 +1,68 @@
+{{- /*
+beat: Celery's scheduler. It runs nothing itself; on schedule it puts tasks into Redis for the worker (e.g.
+"expire unpaid reservations" every minute, Phase 5).
+
+EXACTLY ONE beat may run, or every scheduled task is sent twice. Hence:
+  replicas: 1          (fixed, deliberately not a value: scaling it would be a bug)
+  strategy: Recreate   the old pod is stopped BEFORE the new one starts. RollingUpdate would run old and new side
+                       by side for a moment, and both would schedule. Cost: a few seconds with no beat during an
+                       upgrade; a schedule missed in that gap fires on the next tick.
+(Alternative not taken: a leader election between several beats, e.g. a Redis lock. More moving parts for a
+job that can simply be off for a few seconds.)
+*/ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: setu-beat
+  labels:
+    {{- include "setu.labels" (dict "root" $ "component" "beat") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "setu.selector" (dict "root" $ "component" "beat") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "setu.labels" (dict "root" $ "component" "beat") | nindent 8 }}
+      annotations:
+        {{- include "setu.configChecksums" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: 10 # beat holds no work in progress; it can stop at once
+      containers:
+        - name: beat
+          image: {{ include "setu.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # --schedule: beat's small state file ("when did each task last run") goes to /tmp, the only writable
+          # place on the read-only root filesystem (Phase 12 open issue). Lost on restart, which only means the
+          # schedule starts counting again.
+          command:
+            - celery
+            - -A
+            - config
+            - beat
+            - --loglevel=info
+            - --schedule
+            - /tmp/celerybeat-schedule
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: setu-beat
+          {{- include "setu.appEnv" . | nindent 10 }}
+          # No probes: beat serves nothing and has no ping. It's the container's main process, so if it dies, the
+          # container exits and Kubernetes restarts it. That's the liveness signal (same as in Compose).
+          securityContext:
+            {{- include "setu.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.beat.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

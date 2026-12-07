@@ -1,0 +1,125 @@
+# gateway role: open the cluster to web traffic (Phase 14).
+#
+# Three jobs: (1) let ports 80/443 through the server firewall, (2) give the Gateway a TLS certificate,
+# (3) switch on Traefik's Gateway API support and its shared Gateway. Apps then only add HTTPRoutes (their Helm
+# charts do that); they never touch this role.
+
+# --- 1. Firewall ------------------------------------------------------------------------------------------------
+# Same two layers as for 6443 (k3s role): the AWS security group decides WHO may connect (the owner's IP for now),
+# ufw decides WHICH ports exist at all.
+- name: Allow web traffic (HTTP and HTTPS)
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+    comment: web
+  loop:
+    - "80"
+    - "443"
+
+# --- 2. Certificate ---------------------------------------------------------------------------------------------
+- name: Create the certificate folder (root only)
+  ansible.builtin.file:
+    path: "{{ gateway_cert_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# A self-signed certificate: it encrypts the connection, but no authority vouches for it, so browsers warn once.
+# Enough until cert-manager arrives (Phase 15). Without HTTPS the shop wouldn't work at all: prod.py marks the
+# session and CSRF cookies Secure, and browsers never send those over plain HTTP, so login and every form fail.
+#
+# `openssl` through `command` because ansible-core has no certificate module (community.crypto has one, but it's
+# a new collection for one task that goes away in Phase 15). `creates:` makes it idempotent: when the
+# certificate file already exists, the task is skipped, so the certificate is made exactly once.
+# Renewal: delete the folder and re-run the playbook (it's valid for gateway_cert_days days).
+- name: Create a self-signed certificate for the Gateway (once)
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - req
+      - -x509 # a self-signed certificate, not a signing request
+      - -newkey
+      - rsa:2048
+      - -noenc # don't encrypt the key with a passphrase: Traefik must read it unattended
+      - -days
+      - "{{ gateway_cert_days }}"
+      - -subj
+      - /CN=Setu gateway (self-signed)
+      - -addext
+      # Browsers ignore the CN and check only the subjectAltName (SAN) list.
+      - "subjectAltName={{ gateway_cert_names | map('regex_replace', '^', 'DNS:') | join(',') }}"
+      - -keyout
+      - "{{ gateway_cert_dir }}/tls.key"
+      - -out
+      - "{{ gateway_cert_dir }}/tls.crt"
+    creates: "{{ gateway_cert_dir }}/tls.crt"
+
+- name: Keep the private key readable by root only
+  ansible.builtin.file:
+    path: "{{ gateway_cert_dir }}/tls.key"
+    owner: root
+    group: root
+    mode: "0600"
+  # In a dry run on a fresh server the key doesn't exist yet (the command above was only simulated).
+  when: not ansible_check_mode
+
+# `slurp` returns the file base64-encoded, which is exactly how a Secret's `data` stores values.
+- name: Read the certificate and key
+  ansible.builtin.slurp:
+    src: "{{ gateway_cert_dir }}/{{ item }}"
+  loop:
+    - tls.crt
+    - tls.key
+  register: gateway_tls_files
+  no_log: true # the key is in the result
+  when: not ansible_check_mode
+
+- name: Write the certificate as a Secret manifest for k3s to apply
+  ansible.builtin.template:
+    src: gateway-tls-secret.yaml.j2
+    dest: "{{ gateway_manifests_dir }}/setu-gateway-tls.yaml"
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    gateway_tls_crt: "{{ gateway_tls_files.results[0] }}"
+    gateway_tls_key: "{{ gateway_tls_files.results[1] }}"
+  no_log: true # a --diff would print the key
+  when: not ansible_check_mode
+
+# --- 3. Traefik: Gateway API on, shared Gateway, HTTP→HTTPS ------------------------------------------------------
+# k3s notices the file and upgrades Traefik by itself (a helm-install-traefik Job in kube-system).
+- name: Configure k3s's Traefik (HelmChartConfig)
+  ansible.builtin.template:
+    src: traefik-config.yaml.j2
+    dest: "{{ gateway_manifests_dir }}/traefik-config.yaml"
+    owner: root
+    group: root
+    mode: "0600"
+
+# --- Wait until the Gateway works --------------------------------------------------------------------------------
+# "Programmed" is the Gateway's own status condition: Traefik has accepted it and its listeners are live. Read-only
+# checks, like the k3s role's node check: never "changed", and they also run in a dry run.
+- name: Wait for the shared Gateway to be Programmed
+  ansible.builtin.command: >-
+    /usr/local/bin/k3s kubectl -n kube-system get gateway traefik-gateway
+    -o 'jsonpath={.status.conditions[?(@.type=="Programmed")].status}'
+  register: gateway_programmed
+  until: gateway_programmed.stdout == "True"
+  retries: 36 # up to 3 minutes: the Traefik upgrade itself takes a minute or so
+  delay: 5
+  changed_when: false
+  failed_when: false # checked by the next task, with a clearer message
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Fail if the Gateway never became Programmed
+  ansible.builtin.fail:
+    msg: >-
+      Gateway kube-system/traefik-gateway isn't Programmed after 3 minutes. Look at
+      `kubectl -n kube-system describe gateway traefik-gateway` and the helm-install-traefik Job's logs.
+  when:
+    - not ansible_check_mode
+    - gateway_programmed.stdout != "True"

@@ -1,0 +1,94 @@
+# cluster_tools role: run helm and kubectl ON the server, as the `ubuntu` user (Phase 14).
+#
+# Why on the server and not on the laptop: the owner's connection to AWS us-east-1 moves only ~30 KB/s (measured
+# 2026-12-05; the rest of the internet is fast). kubectl and Helm download the cluster's API schema (megabytes)
+# before applying anything, and time out over that link. On the server the API is local and the internet fast.
+# The laptop only sends the repo's small YAML files (rsync) and the command (ssh): see `make platform`.
+# (Alternative not taken: a region closer to Dhaka, ap-south-1 measured ~1.26 MB/s. Owner's choice: stay in
+# us-east-1.)
+
+# --- Helm --------------------------------------------------------------------------------------------------------
+- name: Download the pinned Helm release (checksum-verified)
+  ansible.builtin.get_url:
+    url: "https://get.helm.sh/helm-{{ cluster_tools_helm_version }}-linux-amd64.tar.gz"
+    dest: "/opt/helm-{{ cluster_tools_helm_version }}.tar.gz"
+    checksum: "sha256:{{ cluster_tools_helm_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create the folder for this Helm version
+  ansible.builtin.file:
+    path: "/opt/helm-{{ cluster_tools_helm_version }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# One folder per version, and /usr/local/bin/helm points at the pinned one. An upgrade unpacks the new version next
+# to the old and moves the link; going back is moving the link back.
+- name: Unpack Helm
+  ansible.builtin.unarchive:
+    src: "/opt/helm-{{ cluster_tools_helm_version }}.tar.gz"
+    dest: "/opt/helm-{{ cluster_tools_helm_version }}"
+    remote_src: true # the archive is already on the server (downloaded above), not on the laptop
+    creates: "/opt/helm-{{ cluster_tools_helm_version }}/linux-amd64/helm" # only once: idempotent
+  when: not ansible_check_mode
+
+- name: Put the pinned Helm on the PATH
+  ansible.builtin.file:
+    src: "/opt/helm-{{ cluster_tools_helm_version }}/linux-amd64/helm"
+    dest: /usr/local/bin/helm
+    state: link
+    force: "{{ ansible_check_mode }}" # a dry run on a fresh server: the target doesn't exist yet
+
+# --- kubectl -----------------------------------------------------------------------------------------------------
+- name: Create the folder for this kubectl version
+  ansible.builtin.file:
+    path: "/opt/kubectl-{{ cluster_tools_kubectl_version }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Into its own folder, NOT straight to /usr/local/bin/kubectl: that path is a link to the k3s binary, and writing
+# a download "into" a link could overwrite k3s itself.
+- name: Download the pinned kubectl (checksum-verified)
+  ansible.builtin.get_url:
+    url: "https://dl.k8s.io/release/{{ cluster_tools_kubectl_version }}/bin/linux/amd64/kubectl"
+    dest: "/opt/kubectl-{{ cluster_tools_kubectl_version }}/kubectl"
+    checksum: "sha256:{{ cluster_tools_kubectl_sha256 }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+# Replaces k3s's link with one to the pinned kubectl (`force` swaps an existing link). `k3s kubectl` still works.
+# The k3s installer leaves an existing kubectl alone on later upgrades, so this stays in place.
+- name: Point /usr/local/bin/kubectl at the pinned kubectl
+  ansible.builtin.file:
+    src: "/opt/kubectl-{{ cluster_tools_kubectl_version }}/kubectl"
+    dest: /usr/local/bin/kubectl
+    state: link
+    force: true
+
+# --- kubectl access for the ubuntu user --------------------------------------------------------------------------
+# k3s already installed `kubectl` (/usr/local/bin/kubectl, a link to the k3s binary), but its admin kubeconfig
+# (/etc/rancher/k3s/k3s.yaml) is root-only. A copy in ~ubuntu/.kube/config lets helm and kubectl run without sudo.
+# It points at https://127.0.0.1:6443: on the server, the API is local.
+- name: Create ~/.kube for the ubuntu user
+  ansible.builtin.file:
+    path: "/home/{{ cluster_tools_user }}/.kube"
+    state: directory
+    owner: "{{ cluster_tools_user }}"
+    group: "{{ cluster_tools_user }}"
+    mode: "0700"
+
+- name: Give the ubuntu user the cluster's admin kubeconfig
+  ansible.builtin.copy:
+    src: /etc/rancher/k3s/k3s.yaml
+    dest: "/home/{{ cluster_tools_user }}/.kube/config"
+    remote_src: true
+    owner: "{{ cluster_tools_user }}"
+    group: "{{ cluster_tools_user }}"
+    mode: "0600" # it's the cluster-admin credential (Phase 17 adds narrower access)
+  when: not ansible_check_mode

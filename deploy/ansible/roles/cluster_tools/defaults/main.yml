@@ -1,0 +1,17 @@
+# Settings for the cluster_tools role: Helm and kubectl access for the `ubuntu` user ON the server (Phase 14).
+
+# Pinned Helm (https://github.com/helm/helm/releases). The checksum is the one Helm publishes next to the download
+# (https://get.helm.sh/helm-<version>-linux-amd64.tar.gz.sha256sum); get_url refuses a file that doesn't match.
+# An upgrade is: change both lines, re-run the playbook.
+cluster_tools_helm_version: v4.3.2
+cluster_tools_helm_sha256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+
+# Pinned upstream kubectl, the same version as on the laptop. k3s ships its own (`k3s kubectl`, linked as
+# /usr/local/bin/kubectl), but run as a non-root user it also tries to read k3s's root-only server config and
+# prints "permission denied" warnings on every call. Checksum: https://dl.k8s.io/release/<version>/bin/linux/amd64/kubectl.sha256
+# kubectl may be one minor version away from the cluster (v1.37 here either way).
+cluster_tools_kubectl_version: v1.37.3
+cluster_tools_kubectl_sha256: 9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c
+
+# The user that runs helm/kubectl on the server (the same one Ansible logs in as).
+cluster_tools_user: ubuntu

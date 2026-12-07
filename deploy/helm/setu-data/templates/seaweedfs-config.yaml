@@ -1,0 +1,38 @@
+{{- /*
+Who may do what in SeaweedFS's S3 API: the same two identities as Compose's `seaweedfs-s3` config.
+  setu-app   the app's key pair: read, write, list and tag objects in the media bucket, nothing else
+  anonymous  anyone without a key: read only (the gateway's /media/ route serves product photos from here)
+A Secret, not a ConfigMap, because it holds the app's secret key. `required` stops the install with a clear
+message when the secrets file wasn't passed, instead of starting S3 with an empty key.
+The app chart reads the same two values from this Secret (keys S3_ACCESS_KEY / S3_SECRET_KEY), so they're set in
+one place only.
+*/ -}}
+{{- $access := required "seaweedfs.s3.accessKey is required (deploy/helm/secrets/<env>.yaml)" .Values.seaweedfs.s3.accessKey -}}
+{{- $secret := required "seaweedfs.s3.secretKey is required (deploy/helm/secrets/<env>.yaml)" .Values.seaweedfs.s3.secretKey -}}
+{{- $bucket := .Values.seaweedfs.bucket -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: setu-s3
+  labels:
+    {{- include "setu-data.labels" (dict "root" $ "component" "seaweedfs") | nindent 4 }}
+type: Opaque
+# stringData: plain text here; Kubernetes base64-encodes it into `data` when storing. (Base64 is encoding, not
+# encryption: anyone who can read the Secret can decode it. k3s encrypts Secrets at rest, Phase 13.)
+stringData:
+  S3_ACCESS_KEY: {{ $access | quote }}
+  S3_SECRET_KEY: {{ $secret | quote }}
+  s3.json: |
+    {
+      "identities": [
+        {
+          "name": "setu-app",
+          "credentials": [{"accessKey": {{ $access | toJson }}, "secretKey": {{ $secret | toJson }}}],
+          "actions": ["Read:{{ $bucket }}", "Write:{{ $bucket }}", "List:{{ $bucket }}", "Tagging:{{ $bucket }}"]
+        },
+        {
+          "name": "anonymous",
+          "actions": ["Read:{{ $bucket }}"]
+        }
+      ]
+    }

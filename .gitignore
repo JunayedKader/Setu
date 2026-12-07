@@ -3,6 +3,11 @@
 .env.*
 !.env.example
 
+# Helm secret values per environment (Phase 14): real keys, never committed. Sealed Secrets replace these files
+# in Phase 15. The committed *.example.yaml shows the shape with dummy values.
+deploy/helm/secrets/*.yaml
+!deploy/helm/secrets/*.example.yaml
+
 # Python
 __pycache__/
 *.py[cod]

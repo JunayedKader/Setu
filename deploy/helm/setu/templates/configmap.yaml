@@ -1,0 +1,16 @@
+{{- /*
+Plain settings as environment variables (12-factor: the same image everywhere, config from the environment).
+Values from values.yaml `config:` plus the derived ones (_helpers.tpl). A hook (weight -10): created before the
+migrate Job, which needs it.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: setu-config
+  labels:
+    {{- include "setu.labels" (dict "root" $ "component" "config") | nindent 4 }}
+  annotations:
+    {{- include "setu.preHook" (dict "weight" -10) | nindent 4 }}
+data:
+  {{- toYaml .Values.config | nindent 2 }}
+  {{- include "setu.derivedConfig" . | nindent 2 }}

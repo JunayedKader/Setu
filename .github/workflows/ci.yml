@@ -1,7 +1,7 @@
 # =============================================================================
 # CI — runs on every pull request and every push to main.
 #
-#   lint ──► test ──► image ──► publish        gitleaks, pip-audit, ansible-lint (in parallel)
+#   lint ──► test ──► image ──► publish        gitleaks, pip-audit, ansible-lint, helm (in parallel)
 #                     │          └ main only: push ghcr.io/<owner>/setu:<git SHA>
 #                     └ build prod image → smoke-run it locked down → Trivy gate
 #
@@ -414,3 +414,69 @@ jobs:
         run: uvx --from ansible-core==2.22.1 ansible-galaxy collection install -r requirements.yml
       - name: ansible-lint (production profile)
         run: make ansible-lint
+
+  # ---------------------------------------------------------------------------
+  # helm: lint and render both charts (deploy/helm, Phase 14).
+  # `helm lint` checks the chart's structure; `helm template` renders every
+  # template with the same values a real install uses, so a typo in a
+  # template, a missing `required` value or a values.schema.json violation
+  # fails here instead of during a deploy. Nothing connects to a cluster:
+  # rendering is local.
+  # Values: the committed dummy secrets file (staging.example.yaml), the real
+  # backup script (passed with --set-file, as `make data` does) and a made-up
+  # sslip.io host (the real one contains the server's IP, set by `make app`).
+  # The last step is a NEGATIVE test: an image tag that isn't a 40-character
+  # commit SHA must be refused by values.schema.json. If that step ever
+  # passes, the schema has stopped protecting us.
+  # Helm is downloaded from get.helm.sh and checked against the SHA-256 we
+  # pinned (the same version as the server's cluster_tools role), instead of
+  # a third-party setup action.
+  # Alternative not taken (yet): kubeconform, which would also validate the
+  # rendered YAML against the Kubernetes API schemas. A new tool: not added
+  # without the owner's OK.
+  # ---------------------------------------------------------------------------
+  helm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      HELM_VERSION: v4.3.2
+      HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned Helm (checksum-verified)
+        run: |
+          curl -fsSL -o /tmp/helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  /tmp/helm.tgz" | sha256sum -c -
+          tar -xzf /tmp/helm.tgz -C /tmp
+          sudo install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+          helm version
+      # Both environments: each has its own values-<env>.yaml, and a typo in prod's must fail here too, not at
+      # deploy time. The example secrets file stands in for the real (gitignored) ones.
+      - name: setu-data — lint and render (staging, prod)
+        run: |
+          for env in staging prod; do
+            ARGS=(-f "deploy/helm/setu-data/values-${env}.yaml"
+                  -f deploy/helm/secrets/staging.example.yaml
+                  --set-file backup.script=deploy/docker/backup/backup.sh)
+            helm lint deploy/helm/setu-data "${ARGS[@]}"
+            helm template setu-data deploy/helm/setu-data -n "$env" "${ARGS[@]}" > /dev/null
+          done
+      - name: setu — lint and render (staging, prod)
+        run: |
+          for env in staging prod; do
+            ARGS=(-f "deploy/helm/setu/values-${env}.yaml"
+                  -f deploy/helm/secrets/staging.example.yaml
+                  --set "host=${env}-1-2-3-4.sslip.io")
+            helm lint deploy/helm/setu "${ARGS[@]}"
+            helm template setu deploy/helm/setu -n "$env" "${ARGS[@]}" > /dev/null
+          done
+      - name: setu — the schema refuses a moving image tag
+        run: |
+          if helm template setu deploy/helm/setu \
+               -f deploy/helm/setu/values-staging.yaml \
+               -f deploy/helm/secrets/staging.example.yaml \
+               --set host=staging-1-2-3-4.sslip.io --set image.tag=latest > /dev/null 2>/tmp/err; then
+            echo "values.schema.json accepted image.tag=latest: the schema check is broken"; exit 1
+          fi
+          grep -q "does not match pattern" /tmp/err
+          echo "Refused as expected: $(head -1 /tmp/err)"

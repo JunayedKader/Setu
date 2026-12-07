@@ -1,0 +1,104 @@
+# Default values for the setu chart. Per-environment files override what differs; the secrets file adds keys;
+# `host` comes from the command line (it contains the server's IP). values.schema.json checks the result before
+# anything is installed.
+
+image:
+  repository: ghcr.io/junayedkader/setu
+  # Required: the full 40-character commit SHA that CI pushed (Phase 12). Never a moving tag like `main` or
+  # `latest`: the tag must say exactly which code runs, and be the same bytes on every node and every rollback.
+  tag: ""
+  # Pull only if the node doesn't have this tag yet. Safe because our tags never change (immutable SHAs).
+  pullPolicy: IfNotPresent
+
+# Required: the public hostname, e.g. staging-3-95-216-9.sslip.io. Used for Django's ALLOWED_HOSTS, CSRF origin,
+# SITE_URL (payment callbacks, email links), MEDIA_DOMAIN and the HTTPRoute.
+host: ""
+
+# The shared Gateway this app's HTTPRoute attaches to (made by the Ansible role `gateway`, Phase 14 step 1).
+# Only the HTTPS listener: plain HTTP is redirected at Traefik's entry point before any route is looked at.
+gateway:
+  name: traefik-gateway
+  namespace: kube-system
+  listener: websecure
+
+# Shown in traces and logs (OTEL deployment.environment).
+environment: staging
+
+# Plain (non-secret) settings → a ConfigMap → environment variables in every app container. The variables that
+# are DERIVED from `host` or point at setu-data's Services are set in templates/_helpers.tpl, not here.
+config:
+  LOG_LEVEL: INFO
+  LOG_FORMAT: json
+  # Gateway (Traefik) → pod: exactly one proxy, so Django takes the client IP from the LAST X-Forwarded-For entry.
+  # Wrong values either put every visitor in one rate-limit bucket or let clients fake their IP (Phase 11).
+  TRUSTED_PROXY_COUNT: "1"
+  DB_CONN_MAX_AGE: "60"
+  READINESS_TIMEOUT_SECONDS: "1.0"
+  GUNICORN_WORKERS: "2"
+  GUNICORN_TIMEOUT: "30"
+  GUNICORN_GRACEFUL_TIMEOUT: "30"
+  # No mail server on the cluster yet: emails are printed to the worker's log (decision D10). Phase 20 / a real
+  # SMTP provider changes this one line.
+  EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
+  DEFAULT_FROM_EMAIL: Setu <no-reply@setu.local>
+  # `fake` until HTTPS has a real certificate: SSLCommerz can't deliver an IPN to a self-signed URL (D10).
+  ONLINE_PAYMENT_PROVIDER: fake
+  S3_BUCKET: setu-media
+  MEDIA_URL_PROTOCOL: "https:"
+  # Tracing off until Phase 16 brings Tempo (empty endpoint = no exporter).
+  OTEL_EXPORTER_OTLP_ENDPOINT: ""
+
+# Secret settings → a Secret. Required values have no default; values.schema.json rejects an empty one.
+secrets:
+  djangoSecretKey: ""
+  fakePaymentWebhookSecret: ""
+  sslcommerzStoreId: ""
+  sslcommerzStorePassword: ""
+
+# Pod and container hardening (tested with `docker run` in Phase 12): the image's own non-root user, read-only
+# root filesystem with a writable /tmp, no capabilities, no privilege escalation.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+web:
+  # Two pods, so one can be replaced while the other serves (rolling upgrade, step 8). Each runs
+  # GUNICORN_WORKERS processes.
+  replicas: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      memory: 384Mi
+
+worker:
+  replicas: 1 # scales independently of web (SPEC: web and worker scale separately)
+  # Celery's prefork pool starts this many child processes. The default is one per CPU core of the NODE, not of
+  # the pod's share, which on a bigger node would quietly use far more memory than the limit allows. Explicit.
+  concurrency: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      memory: 448Mi
+
+beat:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 96Mi
+    limits:
+      memory: 192Mi
+
+migrate:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi

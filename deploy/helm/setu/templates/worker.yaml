@@ -1,0 +1,75 @@
+{{- /*
+worker: the Celery worker. Takes tasks from Redis and runs them (emails, provider calls, photo processing,
+refunds). Same image and settings as web, different command. No Service: nothing connects TO a worker; it
+connects out to Redis and pulls work.
+*/ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: setu-worker
+  labels:
+    {{- include "setu.labels" (dict "root" $ "component" "worker") | nindent 4 }}
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "setu.selector" (dict "root" $ "component" "worker") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "setu.labels" (dict "root" $ "component" "worker") | nindent 8 }}
+      annotations:
+        {{- include "setu.configChecksums" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      # SIGTERM starts Celery's "warm shutdown": no new tasks, running ones finish (provider calls and emails time
+      # out after 10 s each). 60 s like Compose's stop_grace_period. A task cut off anyway isn't lost: acks_late
+      # leaves it in Redis to be delivered again (Phase 11).
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: worker
+          image: {{ include "setu.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - celery
+            - -A
+            - config
+            - worker
+            - --loglevel=info
+            - --concurrency={{ .Values.worker.concurrency }}
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: setu-worker
+          {{- include "setu.appEnv" . | nindent 10 }}
+          # No HTTP to probe. `celery inspect ping` asks THIS worker, through Redis, "are you alive?" (the same
+          # check as Compose). It starts a Python process each time, so: rarely (every 60 s) and generous
+          # timeouts. Liveness only: there's no traffic to withhold, so no readiness probe.
+          # $HOSTNAME (expanded by `sh`) is the pod's name, which is also the worker's name in Celery.
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - celery -A config inspect ping --destination "celery@$HOSTNAME" --timeout 10
+            initialDelaySeconds: 60
+            periodSeconds: 60
+            timeoutSeconds: 20
+            failureThreshold: 3
+          securityContext:
+            {{- include "setu.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

@@ -2,8 +2,8 @@
 
 How to deploy, roll back, back up and restore Setu, and where to look when something is wrong.
 
-**Current environment: Docker Compose** (dev, laptop or VM). Kubernetes sections arrive with Phase 14 (Helm,
-expand → deploy → contract migrations) and Phase 15 (Argo CD). Commands run from the repo root in WSL.
+**Environments: Docker Compose** (dev, laptop or VM) and, from Phase 14, **k3s on EC2** (`staging` and `prod`
+namespaces, see "Kubernetes (k3s)" below). Argo CD arrives in Phase 15. Commands run from the repo root in WSL.
 
 ---
 
@@ -113,6 +113,130 @@ kubectl get nodes; kubectl get pods -A
   On the server: `sudo k3s kubectl …`.
 - **Cost:** stop the instance when not in use (the disk still costs ~$3/month); terminate it when done, and check
   EC2 → Volumes is empty. A monthly AWS budget alert is set.
+
+---
+
+## Kubernetes (k3s) — Phase 14
+
+Two Helm releases per namespace (`staging`, `prod`): **`setu-data`** (Postgres via CloudNativePG, Redis, SeaweedFS,
+backups) and **`setu`** (web, worker, beat, migrations, HTTPRoute). The shop is at
+`https://<env>-<ip-with-dashes>.sslip.io` (self-signed certificate until Phase 15: the browser warns once).
+
+### Deploy order (a fresh server)
+
+```bash
+export SETU_NODE_IP=<public IPv4>
+cd ~/setu                                  # the WSL copy
+make cluster                               # OS hardening, k3s, the gateway, helm + kubectl on the server
+make platform                              # namespaces + the CloudNativePG operator (once per cluster)
+cp deploy/helm/secrets/staging.example.yaml deploy/helm/secrets/staging.yaml   # then put real random values in
+make data ENV=staging                      # Postgres, Redis, SeaweedFS, backup CronJobs
+make app  ENV=staging                      # migrations (hook) → web, worker, beat, HTTPRoute
+```
+
+- Every step is safe to re-run. `make app` is also the **upgrade**: change `image.tag` in
+  `deploy/helm/setu/values-<env>.yaml` (a full commit SHA from GHCR) and run it again.
+- **Where commands run:** `platform`, `data`, `app`, `backup-k8s` and `restore-test-k8s` copy `deploy/` to the
+  server (`~/setu/deploy`, rsync) and run `helm`/`kubectl` **there** over SSH. The link from Dhaka to us-east-1
+  moves ~30 KB/s, and kubectl/Helm download megabytes of API schema before applying anything. Small reads work
+  from the laptop (below).
+- **"Connection refused" on SSH** right after several commands: ufw's `limit` rule (6 connections in 30 s). The
+  Makefile shares one connection (`ControlMaster`); wait 30 s if it still happens.
+- **Secrets** live in `deploy/helm/secrets/<env>.yaml` (gitignored, never printed). Losing the file means new
+  keys: a new `djangoSecretKey` logs everyone out and breaks old order links; new S3 keys need `make data` and
+  `make app` together.
+
+### Look around
+
+```bash
+export KUBECONFIG=~/.kube/setu-k3s.yaml           # from the laptop: small reads are fine
+kubectl -n staging get pods -o wide                 # every pod, its IP and node
+kubectl -n staging describe pod <pod>               # details + recent events: why it isn't starting
+kubectl -n staging logs deploy/setu-web -f          # live logs (JSON); deploy/setu-worker, deploy/setu-beat
+kubectl -n staging logs job/setu-migrate            # the last migration run (kept until the next upgrade)
+kubectl -n staging exec -it deploy/setu-web -- sh   # a shell in a web container
+kubectl -n staging get cluster                      # Postgres health ("Cluster in healthy state")
+kubectl -n staging get httproute setu -o yaml       # status.parents: Accepted / ResolvedRefs
+kubectl top pod -A                                  # memory and CPU per pod
+kubectl -n kube-system logs deploy/traefik --since=5m   # gateway access log (ClientHost = visitor IP)
+```
+
+On the server (`ssh -i ~/.ssh/setu_ec2 ubuntu@$SETU_NODE_IP`): `export KUBECONFIG=~/.kube/config` first;
+`sudo k3s crictl ps` shows the containers as containerd sees them.
+
+### Roll back (Helm)
+
+```bash
+# on the server, in ~/setu
+helm -n staging history setu                # every revision: chart, status, description
+helm -n staging rollback setu <revision>    # back to that revision's objects (a NEW revision is recorded)
+```
+
+- A failed upgrade (a refused object, a failed migrate hook) leaves the running pods on the previous revision; fix
+  and re-run `make app`.
+- A rollback does **not** undo migrations: the migrate hook only runs forward. It's safe when the bad release's
+  migrations were expanding only (see below). Otherwise restore a backup.
+- `helm rollback` puts back the old image tag too, but `values-<env>.yaml` still says the new one: fix the file,
+  or the next `make app` deploys the bad tag again.
+
+### Backups on k3s
+
+- **CronJob `setu-backup`:** every day at 02:00 **Asia/Dhaka**, the Phase 11 `backup.sh once` (passed to the chart
+  with `--set-file`, the same file as Compose) → `.dump` + `.counts` on PVC **`setu-backups`**, 7 days kept.
+- **CronJob `setu-restore-test`:** every Sunday at 03:00, restores the newest backup into a **throwaway Postgres
+  running beside it in the same pod** (never the live database) and compares every table's row count.
+- Run either now: `make backup-k8s ENV=staging`, `make restore-test-k8s ENV=staging` (one-off Jobs made from the
+  CronJob template; the log is printed).
+- `helm uninstall setu-data` **keeps** the `setu-backups` PVC (`helm.sh/resource-policy: keep`). Deleting backups is
+  a deliberate `kubectl -n <env> delete pvc setu-backups`.
+- The PVC is a folder on the server's own disk (local-path): it doesn't survive losing the server. Off-server
+  copies arrive with Velero (Phase 17). Product photos (SeaweedFS) aren't backed up.
+
+### Restore over the live database on k3s (destructive, untested)
+
+Not yet rehearsed on k3s; test it on staging before relying on it.
+
+```bash
+# on the server, ENV=staging (or prod)
+kubectl -n staging scale deploy/setu-web deploy/setu-worker deploy/setu-beat --replicas=0   # nobody writes
+kubectl -n staging run restore --rm -it --restart=Never --image=postgres:16.16-trixie \
+  --overrides='{"spec":{"securityContext":{"runAsUser":999,"runAsGroup":999,"fsGroup":999},
+   "containers":[{"name":"restore","image":"postgres:16.16-trixie","stdin":true,"tty":true,
+    "command":["bash","/opt/backup/backup.sh","restore","/backups/setu-<UTC time>.dump"],
+    "env":[{"name":"PGHOST","value":"setu-db-rw"},{"name":"PGDATABASE","value":"setu"},
+           {"name":"PGUSER","valueFrom":{"secretKeyRef":{"name":"setu-db-app","key":"username"}}},
+           {"name":"PGPASSWORD","valueFrom":{"secretKeyRef":{"name":"setu-db-app","key":"password"}}}],
+    "volumeMounts":[{"name":"b","mountPath":"/backups"},{"name":"s","mountPath":"/opt/backup"}]}],
+   "volumes":[{"name":"b","persistentVolumeClaim":{"claimName":"setu-backups"}},
+              {"name":"s","configMap":{"name":"setu-backup-script"}}]}}'
+kubectl -n staging scale deploy/setu-web --replicas=2
+kubectl -n staging scale deploy/setu-worker deploy/setu-beat --replicas=1
+```
+
+List the backups first with the same pod and `ls -l /backups` as the command. `restore` runs in one transaction:
+a failure leaves the database as it was. The next `make app` resets the replica counts from the chart anyway.
+
+### Zero-downtime migrations: expand → deploy → contract
+
+**Why:** on `make app`, the migrate hook changes the schema **first**; then web pods are replaced one at a time.
+For about a minute, **old pods run against the new schema**, next to new pods. And a Helm rollback brings old code
+back onto the new schema for good. So every release's migrations must work with the previous release's code.
+
+**The rule:** never remove or rename something in the same release that stops using it.
+
+1. **Expand** (release N): add only. New tables, new **nullable** columns (or with a default), new indexes
+   (`AddIndexConcurrently` on big tables). The new code writes both the old and the new place.
+2. **Backfill:** copy old data into the new place (a data migration or a one-off task, in batches on big tables).
+3. **Deploy** (release N+1): code reads the new place only and stops touching the old one.
+4. **Contract** (release N+2, after N+1 has run cleanly): drop the old column/table.
+
+**Example, renaming `Order.phone` to `contact_phone`:** N adds `contact_phone` (nullable) and writes both; a
+backfill copies `phone` → `contact_phone`; N+1 reads only `contact_phone`; N+2 drops `phone`. A rollback from any
+release to the one before it still finds every column it uses.
+
+**Never in one release:** dropping or renaming a column or table that running code uses; adding a `NOT NULL`
+column without a default (old pods' inserts fail); changing a column's type in place on a big table (long lock);
+a data migration that needs the new code to be running.
 
 ---
 

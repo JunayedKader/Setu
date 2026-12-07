@@ -1,0 +1,14 @@
+# The setu app in the `prod` namespace. Only what differs from values.yaml.
+#
+# Prod runs an image that already ran in staging: promotion = copying staging's tag here. Phase 15 turns that
+# into a pull request in the gitops repo (SPEC §6: "promotion of an existing SHA-tagged image by PR").
+
+image:
+  tag: d10027098f5a8d1aed484d8c8d79c04fb3b5c2df # promoted from staging, 2026-12-07
+
+environment: prod
+
+config:
+  # Same reason as staging: the certificate is self-signed until Phase 15, and HSTS would make browsers refuse
+  # the "continue anyway" button. Remove this line (back to prod.py's 1 year) once the certificate is trusted.
+  SECURE_HSTS_SECONDS: "0"

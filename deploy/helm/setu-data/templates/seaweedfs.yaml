@@ -1,0 +1,145 @@
+{{- /*
+SeaweedFS: S3-compatible storage for product photos.
+
+`weed server` runs the full SeaweedFS topology in ONE process: master (keeps track of where files are), volume
+server (stores the bytes), filer (file and folder names) and the S3 gateway. That's SeaweedFS's normal production
+command, unlike Compose's `weed mini` (a dev mode). Each part could run as its own pod (the official SeaweedFS chart
+does that: 4+ pods per environment), which only pays off with several nodes and disks. (Decision D4, PLAN.md.)
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: setu-seaweedfs
+  labels:
+    {{- include "setu-data.labels" (dict "root" $ "component" "seaweedfs") | nindent 4 }}
+spec:
+  selector:
+    {{- include "setu-data.selector" (dict "root" $ "component" "seaweedfs") | nindent 4 }}
+  ports:
+    # The S3 API: the app (uploads, with its key) and the gateway's /media/ route (anonymous reads).
+    - name: s3
+      port: 8333
+      targetPort: s3
+    # Master and filer, HTTP + gRPC (gRPC port = HTTP port + 10000, SeaweedFS's convention). Only the bucket Job
+    # (`weed shell`) uses them. Inside the cluster only; Phase 17's NetworkPolicies will limit who may connect.
+    - name: master
+      port: 9333
+      targetPort: 9333
+    - name: master-grpc
+      port: 19333
+      targetPort: 19333
+    - name: filer
+      port: 8888
+      targetPort: 8888
+    - name: filer-grpc
+      port: 18888
+      targetPort: 18888
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: setu-seaweedfs
+  labels:
+    {{- include "setu-data.labels" (dict "root" $ "component" "seaweedfs") | nindent 4 }}
+spec:
+  serviceName: setu-seaweedfs
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "setu-data.selector" (dict "root" $ "component" "seaweedfs") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "setu-data.labels" (dict "root" $ "component" "seaweedfs") | nindent 8 }}
+      annotations:
+        # The S3 config is read once at start. Hashing it into an annotation means: when the Secret changes, the
+        # pod template changes too, so Kubernetes replaces the pod and the new config is used. (A common Helm
+        # pattern; without it, a changed Secret would be ignored until the next manual restart.)
+        checksum/s3-config: {{ include (print $.Template.BasePath "/seaweedfs-config.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000 # the `seaweed` user inside the image (checked: uid=1000(seaweed))
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seaweedfs
+          image: {{ .Values.seaweedfs.image }}
+          # `weed` directly, skipping the image's root entrypoint (it only chowns /data, which fsGroup handles).
+          command:
+            - weed
+            - server
+            - -dir=/data # volumes, the master's metadata and the filer's database all live on the disk
+            - -s3 # start the S3 gateway (and with it, the filer)
+            - -s3.config=/etc/seaweedfs/s3.json
+            # The address the parts register under and HAND OUT to clients (`weed shell` asks the master where
+            # the master and volumes are, then connects there). It must be reachable from other pods, so it's the
+            # pod's own IP. (127.0.0.1 was tried first: every client was sent to its own localhost.) A restarted
+            # pod gets a new IP and simply registers again: files are stored by volume ID, not by address.
+            - -ip=$(POD_IP)
+            - -ip.bind=0.0.0.0 # listen on every interface
+            - -master.volumeSizeLimitMB={{ .Values.seaweedfs.volumeSizeLimitMB }}
+            - -volume.max=0 # as many volumes as fit on the disk
+          env:
+            # The downward API: Kubernetes fills in facts about the pod itself. $(POD_IP) in `command` above is
+            # replaced by Kubernetes before the container starts (no shell needed).
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          ports:
+            - name: s3
+              containerPort: 8333
+            - containerPort: 9333
+            - containerPort: 19333
+            - containerPort: 8888
+            - containerPort: 18888
+          securityContext:
+            {{- include "setu-data.containerSecurity" . | nindent 12 }}
+          # The same check as Compose's healthcheck: the S3 gateway answers /healthz.
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: s3
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: s3
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.seaweedfs.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: s3-config
+              mountPath: /etc/seaweedfs
+              readOnly: true
+            # The root filesystem is read-only; SeaweedFS writes a few sockets and temp files to /tmp.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: s3-config
+          secret:
+            secretName: setu-s3
+            items:
+              - key: s3.json
+                path: s3.json
+        - name: tmp
+          emptyDir: {} # a scratch folder that lives as long as the pod
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: {{ .Values.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.seaweedfs.storageSize }}

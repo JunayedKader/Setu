@@ -1,0 +1,75 @@
+# {{ ansible_managed }}
+#
+# Changes to k3s's built-in Traefik (chart 41.6.1, Traefik 3.7.15 in k3s v1.37.2+k3s1).
+#
+# k3s installs Traefik from a HelmChart object it owns. We never edit that object: k3s would overwrite it on the
+# next restart. A HelmChartConfig with the same name and namespace is k3s's supported way to add our own values;
+# they're merged over k3s's values, and Traefik is upgraded (helm upgrade) whenever this file changes.
+# Setting names come from the chart's own values.yaml (checked against the chart on the server).
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    # --- Gateway API ---------------------------------------------------------------------------------------------
+    # Turn on Traefik's Gateway API support. k3s already installed the Gateway API CRDs (the object kinds Gateway,
+    # HTTPRoute, ...); this makes Traefik the controller that acts on them.
+    # (Alternative not taken: Ingress objects, which Traefik also reads. Ingress is frozen upstream and the
+    # ingress-nginx controller is retired; Gateway API is its successor, and AKS (Phase 18) supports it too.)
+    providers:
+      kubernetesGateway:
+        enabled: true
+
+    # The chart also creates the GatewayClass "traefik" (which controller handles Gateways of this class) and ONE
+    # shared Gateway, "traefik-gateway" in kube-system. The platform owns the Gateway (ports, certificate); each
+    # app namespace only attaches its own HTTPRoutes to it. That split of roles is what Gateway API was designed
+    # for. (Alternative not taken: one Gateway per app namespace, which means a certificate and listeners per app.)
+    gateway:
+      listeners:
+        # Plain HTTP on Traefik's `web` entry point (port 80 outside). Every request here is redirected to HTTPS
+        # by the entry point itself (below), before any route is looked at.
+        web:
+          port: 8000
+          protocol: HTTP
+          # Routes from ANY namespace may attach (staging, prod). Phase 17 narrows this to labelled namespaces.
+          namespacePolicy:
+            from: All
+        # HTTPS on the `websecure` entry point (port 443 outside). TLS ends here: Traefik decrypts, then talks
+        # plain HTTP to the pods inside the cluster, and tells Django the original scheme in X-Forwarded-Proto.
+        websecure:
+          port: 8443
+          protocol: HTTPS
+          namespacePolicy:
+            from: All
+          certificateRefs:
+            - kind: Secret
+              name: {{ gateway_tls_secret }}
+
+    ports:
+      web:
+        http:
+          # http:// → https://, permanently (seen: 301 for a GET). Django would redirect too (SECURE_SSL_REDIRECT), but doing it at
+          # the edge means no plain-HTTP request ever reaches a pod.
+          redirections:
+            entryPoint:
+              to: websecure
+              scheme: https
+              permanent: true
+
+    service:
+      spec:
+        # Keep the visitor's real IP. With the default (Cluster), traffic from ServiceLB may be re-addressed
+        # (SNAT) on its way to Traefik, so Traefik would see a node IP, put it in X-Forwarded-For, and Django's
+        # login rate limit would put every visitor in one bucket. `Local` sends traffic only to a Traefik pod on
+        # the node that received it, so the source address isn't rewritten. Safe here: one node, one Traefik.
+        externalTrafficPolicy: Local
+
+    # Access logs (off by default), as JSON like the app's own logs: one line per request with the client IP,
+    # status and duration. Used in Phase 14 to check that the client IP survives; Loki collects them in Phase 16.
+    # Chart 41 calls it `accessLog` (top level). Older charts used `logs.access`, which this chart silently ignores:
+    # the first version of this file had that, and Traefik ran without access logs (no error anywhere).
+    accessLog:
+      enabled: true
+      format: json

@@ -1,0 +1,24 @@
+# Settings for the gateway role: the cluster's front door for web traffic (Phase 14).
+
+# Where k3s looks for manifests to apply by itself. Any YAML file dropped into this folder is applied on start and
+# re-applied whenever it changes (k3s's "auto-deploying manifests"), so Ansible only has to write files here and
+# never has to call kubectl. Traefik, CoreDNS and metrics-server are installed from this same folder.
+gateway_manifests_dir: /var/lib/rancher/k3s/server/manifests
+
+# The self-signed certificate and its key live here on the server (root only). Phase 15 replaces them with
+# cert-manager; until then browsers show a warning, which is expected.
+gateway_cert_dir: /etc/rancher/k3s/setu-gateway
+
+# Which names the certificate covers. Setu's hostnames have the IP inside the first label, with dashes:
+#   staging-54-146-99-125.sslip.io → 54.146.99.125  (sslip.io is a free public DNS service that answers with the
+#   IP written in the name, so no domain has to be bought.)
+# A wildcard matches exactly ONE label, so `*.sslip.io` covers every such name, whatever the server's IP is. The
+# certificate never has to be remade when the IP changes on a stop/start.
+# (Alternative not taken: `staging.54-146-99-125.sslip.io`, the dotted form. Its wildcard would contain the IP,
+# so every new IP would need a new certificate.)
+gateway_cert_names:
+  - "*.sslip.io"
+gateway_cert_days: 365
+
+# Name of the Kubernetes Secret that holds the certificate. The Gateway's HTTPS listener points at it.
+gateway_tls_secret: setu-gateway-tls

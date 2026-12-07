@@ -1,0 +1,38 @@
+{{- /*
+PostgreSQL as a CloudNativePG `Cluster`. This is ALL we write: the operator (installed by `make platform`) reads it
+and creates the pod, its disk (PVC), the database and user, and these, in this namespace:
+  Secret  setu-db-app   username, password, and `uri` (postgresql://setu:...@setu-db-rw.<ns>:5432/setu)
+                        → the app reads DATABASE_URL from it; nobody ever types the password (decision D3)
+  Service setu-db-rw    always the primary (read-write): what the app connects to
+  Service setu-db-r/-ro any instance / replicas only (unused with one instance)
+The name is fixed (not derived from the release) so the app chart can rely on it.
+*/ -}}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: setu-db
+  labels:
+    {{- include "setu-data.labels" (dict "root" $ "component" "postgres") | nindent 4 }}
+spec:
+  instances: {{ .Values.postgres.instances }}
+  imageName: {{ .Values.postgres.image }}
+
+  # Create the database and its owner on first start. The owner gets a random password in setu-db-app.
+  # (No superuser Secret: enableSuperuserAccess stays at its default, false. The app never needs one.)
+  bootstrap:
+    initdb:
+      database: {{ .Values.postgres.database }}
+      owner: {{ .Values.postgres.owner }}
+
+  storage:
+    storageClass: {{ .Values.storageClass }}
+    size: {{ .Values.postgres.storageSize }}
+
+  resources:
+    {{- toYaml .Values.postgres.resources | nindent 4 }}
+
+  postgresql:
+    parameters:
+      {{- range $k, $v := .Values.postgres.parameters }}
+      {{ $k }}: {{ $v | quote }}
+      {{- end }}

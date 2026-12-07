@@ -1,0 +1,13 @@
+# The setu app in the `staging` namespace. Only what differs from values.yaml.
+
+image:
+  # The commit running in staging. Phase 15: CI updates this line (in the gitops repo) after every merge to main.
+  tag: d10027098f5a8d1aed484d8c8d79c04fb3b5c2df # main @ d100270 (PR #19 merge)
+
+environment: staging
+
+config:
+  # HSTS off while the certificate is self-signed. With HSTS on, browsers refuse to show the "continue anyway"
+  # button on certificate errors, so nobody could open staging at all. Back to the 1-year default (prod.py) once
+  # cert-manager issues a trusted certificate (Phase 15).
+  SECURE_HSTS_SECONDS: "0"
