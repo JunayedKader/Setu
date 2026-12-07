@@ -5,6 +5,49 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 14 — Helm chart + deploy to k3s
+
+#### Added
+- **Ansible role `gateway`:** opens 80/443 in ufw, makes a self-signed certificate for `*.sslip.io` (once), and
+  configures k3s's bundled Traefik through a `HelmChartConfig`: Gateway API provider on, one shared Gateway
+  (`kube-system/traefik-gateway`, HTTP and HTTPS listeners open to routes from any namespace), HTTP → HTTPS
+  redirect at the entry point, `externalTrafficPolicy: Local` (keeps the visitor's IP), JSON access logs.
+- **Ansible role `cluster_tools`:** pinned Helm v4.3.2 and kubectl v1.37.3 (checksum-verified) and a kubeconfig for
+  the `ubuntu` user, so cluster commands run on the server (the laptop's link to us-east-1 is too slow for kubectl's
+  and Helm's schema downloads).
+- **Make targets** (run on the server over one shared SSH connection): `deploy-sync` (rsync `deploy/` to the
+  server), `platform` (namespaces `staging`/`prod` + the CloudNativePG operator, chart 0.29.2), `data ENV=`,
+  `app ENV=`, `backup-k8s`, `restore-test-k8s`, `load-k8s SCRIPT=` (k6 as a Job inside the cluster,
+  `deploy/k8s/load/k6-job.yaml`).
+- **Chart `deploy/helm/setu-data`:** PostgreSQL 16.16 as a CloudNativePG `Cluster` (the operator makes the app's
+  password Secret), Redis 7.4 as a StatefulSet (`noeviction`, 96 MB cap), SeaweedFS `weed server` as a StatefulSet
+  with the app's S3 identity and anonymous read-only access, a hook Job that creates the media bucket, a daily
+  backup CronJob (the Phase 11 `backup.sh`, 02:00 Asia/Dhaka, 7 days kept on PVC `setu-backups`, which `helm
+  uninstall` keeps) and a weekly restore test that restores the newest backup into a throwaway Postgres sidecar and
+  compares every table's row count.
+- **Chart `deploy/helm/setu`:** web (2 replicas, rolling update with `maxUnavailable: 0`), worker (concurrency 2),
+  beat (exactly one, `Recreate`), the migrate Job as a pre-install/pre-upgrade hook (ConfigMap and Secret are hooks
+  too, created first), startup/readiness/liveness probes, non-root read-only pods with a writable `/tmp`, and an
+  HTTPRoute (`/media/` GET → the bucket, everything else → web). `values.schema.json` refuses a missing host, a
+  short secret key or an image tag that isn't a commit SHA.
+- `deploy/k8s/namespaces.yaml`, `deploy/k8s/platform/cloudnative-pg-values.yaml`,
+  `deploy/helm/secrets/staging.example.yaml` (the real per-environment secrets files are gitignored until Sealed
+  Secrets in Phase 15).
+- **CI `helm` job:** lints and renders both charts, and checks that the schema refuses a moving image tag.
+- Runbook section "Kubernetes (k3s)" with the expand → deploy → contract migration rule; learning notes in
+  `docs/learn/phase-14-helm-k8s.md`.
+- Zero-downtime rolling upgrades: `preStop` sleep (5 s) on web. Measured with the new `tests/load/rollout.js`
+  during `helm upgrade`: 36 of 12,899 requests failed without it, 0 of 15,765 with it. SPEC p95 on k3s staging,
+  from inside the region: detail 39 ms, list 65 ms (target < 300 ms).
+- `prod` namespace: `values-prod.yaml` for both charts (backups 02:30, 14 days kept); installed, backed up and
+  restore-tested.
+
+#### Changed
+- Staging runs on a t3.medium ("slim setup"); `SECURE_HSTS_SECONDS=0` in staging while the certificate is
+  self-signed (browsers refuse to bypass certificate errors on HSTS hosts).
+- Email on k3s uses Django's console backend (emails appear in the worker log) and payments use the `fake`
+  provider until a trusted certificate exists.
+
 ### Phase 13 — Server + k3s (Ansible)
 
 #### Added
