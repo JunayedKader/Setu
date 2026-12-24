@@ -58,6 +58,30 @@ configs:
         end
       end
       return hs
+    # Health of a PersistentVolumeClaim (disk request). k3s's local-path storage binds a disk only when its FIRST
+    # POD starts (WaitForFirstConsumer: the disk must be made on the node where that pod runs). Argo CD's built-in
+    # rule calls every Pending claim "Progressing", so a sync waits for it. The backups disk's first pod is the
+    # 02:00 backup CronJob: the staging deploy would wait until 02:00 (Phase 14 hit the same with `helm --wait`).
+    # This rule: Bound = Healthy; Pending with no pod placed yet (the scheduler adds the selected-node annotation
+    # when a pod using it is placed) = Healthy, "waiting for its first pod"; Pending after that = Progressing (a
+    # real wait); Lost = Degraded.
+    resource.customizations.health.PersistentVolumeClaim: |
+      hs = {}
+      local phase = obj.status ~= nil and obj.status.phase or "Pending"
+      if phase == "Bound" then
+        hs.status = "Healthy"
+        hs.message = "Bound"
+      elseif phase == "Lost" then
+        hs.status = "Degraded"
+        hs.message = "The volume behind this claim is lost"
+      elseif obj.metadata.annotations == nil or obj.metadata.annotations["volume.kubernetes.io/selected-node"] == nil then
+        hs.status = "Healthy"
+        hs.message = "Pending: waits for its first pod (WaitForFirstConsumer storage)"
+      else
+        hs.status = "Progressing"
+        hs.message = "Pending: the disk is being created"
+      end
+      return hs
 
 # Requests and limits for each part (the chart sets none). Same rule as the CNPG operator: a memory limit (over
 # it the pod is killed, not the node slowed down) and no CPU limit (CPU throttling hurts even on an idle node).
