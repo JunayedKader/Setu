@@ -36,6 +36,9 @@ metadata:
     {{- include "setu-data.labels" (dict "root" $ "component" "backup") | nindent 4 }}
   annotations:
     "helm.sh/resource-policy": keep
+    # The same promise for Argo CD (Phase 15): never prune or delete this disk, even if it disappears from the
+    # chart or the Application is deleted.
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
 spec:
   accessModes: ["ReadWriteOnce"] # one NODE at a time; both CronJobs' pods run on the same (only) node
   storageClassName: {{ .Values.storageClass }}

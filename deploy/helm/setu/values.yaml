@@ -50,6 +50,12 @@ config:
 
 # Secret settings → a Secret. Required values have no default; values.schema.json rejects an empty one.
 secrets:
+  # true: this chart makes the Secret `setu-secrets` from the values below (`make app`, values from the gitignored
+  # deploy/helm/secrets/<env>.yaml).
+  # false: the chart makes no Secret and the values below may stay empty; a Secret with the same name must exist
+  # already. With Argo CD (Phase 15) it comes from a SealedSecret in setu-gitops (`make seal`), which the Sealed
+  # Secrets controller unlocks into `setu-secrets`. Same name either way, so nothing else in the chart changes.
+  create: true
   djangoSecretKey: ""
   fakePaymentWebhookSecret: ""
   sslcommerzStoreId: ""

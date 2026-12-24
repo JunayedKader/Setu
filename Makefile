@@ -20,7 +20,7 @@ RUN     := $(COMPOSE) run --rm web
 .PHONY: help up down logs test lint fmt audit migrate seed erd shell \
         backup restore-test restore perf-up load-smoke load image scan \
         cluster cluster-check ansible-lint deploy-sync platform data app load-k8s backup-k8s restore-test-k8s \
-        argocd argocd-ui argocd-password
+        argocd argocd-ui argocd-password sealing-cert seal sealing-key-backup sealing-key-restore
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-13s %s\n", $$1, $$2}'
@@ -270,6 +270,83 @@ argocd-ui: ## Open the Argo CD UI on http://localhost:8080 through an SSH tunnel
 argocd-password: ## Print the first Argo CD admin password
 	@$(REMOTE_SSH) 'export KUBECONFIG=$$HOME/.kube/config; \
 	  kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d; echo'
+
+# -----------------------------------------------------------------------------
+# Sealed Secrets (Phase 15): secrets go into the PUBLIC setu-gitops repo only
+# encrypted. The controller in the cluster holds the private key; we lock with
+# its public certificate on the laptop, so plain secrets never leave it.
+#
+#   make sealing-cert           save the controller's PUBLIC cert into setu-gitops (safe to commit)
+#   make seal ENV=staging       secrets/<env>.yaml -> envs/<env>/sealed/*.yaml in setu-gitops
+#   make sealing-key-backup     save the PRIVATE key to the laptop (gitignored)
+#   make sealing-key-restore    put it back on a NEW server, BEFORE `make argocd`
+#
+# Needs kubeseal $(KUBESEAL_VER) and helm on the laptop (WSL), and the
+# setu-gitops clone at GITOPS_DIR (default: next to this repo).
+# -----------------------------------------------------------------------------
+KUBESEAL_VER := 0.41.2
+GITOPS_DIR   ?= ../setu-gitops
+SEALING_CERT  = $(GITOPS_DIR)/sealed-secrets-cert.pem
+# The private key backup. deploy/helm/secrets/*.yaml is gitignored (only the .example file is committed).
+SEALING_KEY  := deploy/helm/secrets/sealing-key.yaml
+# The controller's key pairs are Secrets in kube-system with this label.
+SEALING_LABEL := sealedsecrets.bitnami.com/sealed-secrets-key
+
+# Only the certificate (tls.crt), never the key (tls.key). Read with kubectl on
+# the server, so the laptop needs no kubeseal-to-cluster connection.
+sealing-cert: ## Save the Sealed Secrets controller's PUBLIC certificate into setu-gitops (safe to commit)
+	$(REMOTE_SSH) 'export KUBECONFIG=$$HOME/.kube/config; \
+	  kubectl -n kube-system get secret -l $(SEALING_LABEL)=active -o jsonpath="{.items[0].data.tls\.crt}" | base64 -d' \
+	  > $(SEALING_CERT)
+	openssl x509 -in $(SEALING_CERT) -noout -subject -enddate
+
+# Each Secret is rendered by the chart's OWN template (helm template
+# --show-only), so its shape is defined in one place, then locked by kubeseal
+# with the public cert. Scope "strict" (kubeseal's default): the result unlocks
+# only under the same name AND namespace, so staging's can't be replayed in prod.
+# host=seal.invalid: the app chart's schema needs some host; the Secret doesn't use it.
+# STRIP_HELM drops Helm-only metadata before sealing: hook annotations (a hook
+# means nothing outside `helm install`) and the chart/version labels (they'd be
+# frozen into the SealedSecret and go stale on the next release).
+STRIP_HELM := sed -E '/helm\.sh\/|app\.kubernetes\.io\/(version|managed-by)/d'
+seal: ## Encrypt secrets/<ENV>.yaml into SealedSecrets in setu-gitops (ENV=staging|prod)
+	@test -f deploy/helm/secrets/$(ENV).yaml || { echo "Missing deploy/helm/secrets/$(ENV).yaml (see staging.example.yaml)."; exit 1; }
+	@test -f $(SEALING_CERT) || { echo "Missing $(SEALING_CERT): run make sealing-cert first."; exit 1; }
+	@kubeseal --version | grep -q '$(KUBESEAL_VER)' || { echo "kubeseal $(KUBESEAL_VER) needed (same version as the controller)."; exit 1; }
+	mkdir -p $(GITOPS_DIR)/envs/$(ENV)/sealed
+	helm template setu-data deploy/helm/setu-data --namespace $(ENV) \
+	    -f deploy/helm/setu-data/values-$(ENV).yaml -f deploy/helm/secrets/$(ENV).yaml \
+	    --set-file backup.script=deploy/docker/backup/backup.sh \
+	    --show-only templates/seaweedfs-config.yaml \
+	  | $(STRIP_HELM) \
+	  | kubeseal --cert $(SEALING_CERT) --namespace $(ENV) --format yaml \
+	  > $(GITOPS_DIR)/envs/$(ENV)/sealed/setu-s3.yaml
+	helm template setu deploy/helm/setu --namespace $(ENV) \
+	    -f deploy/helm/setu/values-$(ENV).yaml -f deploy/helm/secrets/$(ENV).yaml \
+	    --set host=seal.invalid \
+	    --show-only templates/secret.yaml \
+	  | $(STRIP_HELM) \
+	  | kubeseal --cert $(SEALING_CERT) --namespace $(ENV) --format yaml \
+	  > $(GITOPS_DIR)/envs/$(ENV)/sealed/setu-secrets.yaml
+	@echo "Sealed into $(GITOPS_DIR)/envs/$(ENV)/sealed/: review, commit and push setu-gitops."
+
+# The key pair(s) as YAML, minus the fields that tie them to THIS cluster
+# (uid, resourceVersion, creationTimestamp), so they can be applied to a new
+# one. umask 077: the file is readable by you only. Never print or commit it.
+sealing-key-backup: ## Save the Sealed Secrets PRIVATE key to the laptop (gitignored)
+	umask 077; $(REMOTE_SSH) 'export KUBECONFIG=$$HOME/.kube/config; \
+	  kubectl -n kube-system get secret -l $(SEALING_LABEL) -o yaml' \
+	  | grep -vE '^\s+(resourceVersion|uid|creationTimestamp):' > $(SEALING_KEY)
+	@echo "Saved $$(grep -c 'kind: Secret' $(SEALING_KEY)) key(s) to $(SEALING_KEY) (never commit or share it)."
+
+# On a new server: run after `make cluster` and BEFORE `make argocd`. The
+# controller then starts with the old key and unlocks everything in Git. (If
+# it's already running, the pod restart makes it load the restored key.)
+sealing-key-restore: ## Put the backed-up Sealed Secrets key on the server (new server: before make argocd)
+	@test -f $(SEALING_KEY) || { echo "Missing $(SEALING_KEY): no backup to restore."; exit 1; }
+	$(REMOTE_SSH) 'export KUBECONFIG=$$HOME/.kube/config; \
+	  kubectl apply -f - && kubectl -n kube-system delete pod -l app.kubernetes.io/name=sealed-secrets --ignore-not-found' \
+	  < $(SEALING_KEY)
 
 # The data services of one environment: `make data ENV=staging` (or ENV=prod).
 # Values: the chart's defaults, then values-<env>.yaml, then the secrets file;
