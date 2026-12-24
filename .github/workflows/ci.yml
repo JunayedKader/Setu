@@ -480,3 +480,22 @@ jobs:
           fi
           grep -q "does not match pattern" /tmp/err
           echo "Refused as expected: $(head -1 /tmp/err)"
+      # Phase 15: with Argo CD the Secrets come from SealedSecrets (setu-gitops), so the charts render with
+      # secrets.create=false and NO secrets file, and must then contain no Secret at all. With create left at
+      # true, empty secrets must still be refused (the schema checks them only in that case).
+      - name: Both charts — the Argo CD way (Secrets from SealedSecrets)
+        run: |
+          helm template setu-data deploy/helm/setu-data -n staging \
+            -f deploy/helm/setu-data/values-staging.yaml --set seaweedfs.s3.createSecret=false \
+            --set-file backup.script=deploy/docker/backup/backup.sh > /tmp/data.yaml
+          helm template setu deploy/helm/setu -n staging \
+            -f deploy/helm/setu/values-staging.yaml --set secrets.create=false \
+            --set host=staging-1-2-3-4.sslip.io > /tmp/app.yaml
+          if grep -q "^kind: Secret" /tmp/data.yaml /tmp/app.yaml; then
+            echo "A chart rendered a Secret although create=false"; exit 1
+          fi
+          if helm template setu deploy/helm/setu -f deploy/helm/setu/values-staging.yaml \
+               --set host=staging-1-2-3-4.sslip.io > /dev/null 2>/tmp/err; then
+            echo "Empty secrets were accepted with secrets.create=true"; exit 1
+          fi
+          echo "Refused as expected: $(head -1 /tmp/err)"
