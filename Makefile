@@ -19,7 +19,8 @@ RUN     := $(COMPOSE) run --rm web
 # stop `make test` from running.
 .PHONY: help up down logs test lint fmt audit migrate seed erd shell \
         backup restore-test restore perf-up load-smoke load image scan \
-        cluster cluster-check ansible-lint deploy-sync platform data app load-k8s backup-k8s restore-test-k8s
+        cluster cluster-check ansible-lint deploy-sync platform data app load-k8s backup-k8s restore-test-k8s \
+        argocd argocd-ui argocd-password
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-13s %s\n", $$1, $$2}'
@@ -233,6 +234,42 @@ platform: deploy-sync ## Create the staging/prod namespaces and install the Clou
 	    --version $(CNPG_CHART_VER) --namespace cnpg-system --create-namespace \
 	    -f deploy/k8s/platform/cloudnative-pg-values.yaml --wait --timeout 5m; \
 	  kubectl -n cnpg-system get pods'
+
+# -----------------------------------------------------------------------------
+# Argo CD (Phase 15): the one thing installed by hand. After it, everything is
+# installed BY Argo CD from the setu-gitops repo (GitOps). Runs on the server,
+# like `platform`, for the same slow-link reason.
+# Values: deploy/k8s/platform/argocd-values.yaml (slim: no Dex, no
+# notifications, no ApplicationSet).
+# -----------------------------------------------------------------------------
+ARGOCD_CHART_REPO := https://argoproj.github.io/argo-helm
+ARGOCD_CHART_VER  := 10.20.14
+
+argocd: deploy-sync ## Install/upgrade Argo CD in namespace argocd (safe to re-run)
+	$(REMOTE_SSH) '$(REMOTE_ENV); \
+	  helm upgrade --install argocd argo-cd --repo $(ARGOCD_CHART_REPO) \
+	    --version $(ARGOCD_CHART_VER) --namespace argocd --create-namespace \
+	    -f deploy/k8s/platform/argocd-values.yaml --wait --timeout 10m; \
+	  kubectl -n argocd get pods'
+
+# Open the Argo CD web UI at http://localhost:8080 WITHOUT exposing it to the
+# internet. Two hops, both private:
+#   laptop:8080 --(ssh -L, encrypted)--> server:8080 --(kubectl port-forward)--> argocd-server Service:80
+# Stop with Ctrl+C. Log in as `admin`; the first password is in the Secret
+# argocd-initial-admin-secret (`make argocd-password`).
+# (Alternative not taken: an HTTPRoute on the public gateway.)
+argocd-ui: ## Open the Argo CD UI on http://localhost:8080 through an SSH tunnel (Ctrl+C to stop)
+	@test -n "$${SETU_NODE_IP:-}" || { echo "Set SETU_NODE_IP=<server public IP> first."; exit 1; }
+	@echo "Argo CD UI: http://localhost:8080  (user: admin; password: make argocd-password)"
+	ssh $(SSH_OPTS) -L 8080:localhost:8080 $(REMOTE) \
+	  'export KUBECONFIG=$$HOME/.kube/config; kubectl -n argocd port-forward svc/argocd-server 8080:80'
+
+# Prints the generated first admin password to YOUR terminal. Change it in the
+# UI (User Info -> Update password), then delete this Secret: Argo CD doesn't
+# need it after the first login.
+argocd-password: ## Print the first Argo CD admin password
+	@$(REMOTE_SSH) 'export KUBECONFIG=$$HOME/.kube/config; \
+	  kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d; echo'
 
 # The data services of one environment: `make data ENV=staging` (or ENV=prod).
 # Values: the chart's defaults, then values-<env>.yaml, then the secrets file;

@@ -1,0 +1,135 @@
+# Values for Argo CD (chart argo-cd 10.20.14, Argo CD v3.6.7), installed once by `make argocd` (Phase 15).
+#
+# What Argo CD is: a program that runs INSIDE the cluster, reads Git (our setu-gitops repo) every few minutes and
+# makes the cluster match it. Nobody runs `helm upgrade` or `kubectl apply` by hand any more: a commit is a deploy,
+# `git revert` is a rollback, and a change made by hand in the cluster is noticed (drift) and undone (self-heal).
+# (Alternative not taken: Flux, the other big GitOps tool. Both are CNCF graduated; Argo CD has the web UI that
+# shows the whole app as a tree, which is easier to learn from and to show in an interview.)
+#
+# Argo CD itself is the one thing installed by hand (`make argocd`): something has to exist before it can read
+# Git. Everything after it (CNPG, cert-manager, Sealed Secrets, Setu) is installed BY Argo CD from setu-gitops.
+#
+# This is a SLIM install for a 4 GiB node: only the parts we use. Everything not set here is the chart's default:
+# `helm show values argo-cd --repo https://argoproj.github.io/argo-helm --version 10.20.14` prints them all.
+
+# Dex = a login service for "Sign in with GitHub/Google/LDAP". We log in as the built-in `admin` user over a
+# private tunnel, so Dex would be one more pod (~60 MiB) doing nothing.
+# (Alternative not taken: GitHub SSO through Dex: worth it for a team, not for one owner.)
+dex:
+  enabled: false
+
+# Notifications = messages to Slack/email when a sync fails. Useful later (Phase 16 alerts cover the same need
+# through Prometheus), not now.
+notifications:
+  enabled: false
+
+# ApplicationSet = a generator that stamps out many Applications from one template (one per cluster, per folder,
+# per pull request). We use the simpler app-of-apps pattern: a parent Application whose folder holds the child
+# Applications as plain files, which shows exactly what is deployed. So no controller for it.
+applicationSet:
+  replicas: 0
+
+configs:
+  params:
+    # The Argo CD web server normally serves HTTPS with its own self-signed certificate. We only reach it through
+    # an SSH tunnel (`make argocd-ui`): SSH already encrypts the whole way from the laptop to the server, so plain
+    # HTTP inside the tunnel is fine and avoids a second certificate warning.
+    # (Alternative not taken: an HTTPRoute on the public gateway: the admin UI would face the internet.)
+    server.insecure: true
+  cm:
+    # How often Argo CD re-reads Git when nothing tells it to. Default 120 s (+ up to 60 s jitter). A GitHub
+    # webhook would make syncs instant, but it needs the UI/API reachable from the internet, which we avoid.
+    # So a merge reaches staging within about 3 minutes.
+    timeout.reconciliation: 120s
+    # Health of an Application, as seen by its PARENT (the root). Argo CD removed this built-in check in v1.8, so
+    # by default a child Application counts as healthy the moment it exists, and sync waves between apps (data
+    # first, then the shop) wouldn't wait for anything. This Lua snippet (from Argo CD's docs) reports the child's
+    # own health instead, so the root waits for setu-data-<env> to be Healthy before it creates setu-<env>.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil then
+        if obj.status.health ~= nil then
+          hs.status = obj.status.health.status
+          if obj.status.health.message ~= nil then
+            hs.message = obj.status.health.message
+          end
+        end
+      end
+      return hs
+
+# Requests and limits for each part (the chart sets none). Same rule as the CNPG operator: a memory limit (over
+# it the pod is killed, not the node slowed down) and no CPU limit (CPU throttling hurts even on an idle node).
+# Measured idle sizes on this node are noted after `make argocd`; these numbers leave room for a sync.
+
+# The application controller: compares Git with the cluster and applies the difference. The busiest part: it
+# keeps a cache of every object in the cluster in memory.
+controller:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+# The repo server: clones the Git repos and renders the manifests (runs `helm template` for our charts). Memory
+# spikes while rendering, so it gets the second-largest limit.
+repoServer:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 384Mi
+
+# The API server + web UI (and the `argocd` CLI talks to it).
+server:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 192Mi
+
+# A small Redis used only as a cache by the parts above (not our app's Redis; it lives in namespace argocd).
+redis:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      memory: 96Mi
+
+# extraObjects = extra Kubernetes objects the chart installs as they are. We use it for ONE object: the root
+# Application of the app-of-apps pattern. So `make argocd` installs Argo CD AND tells it where to look, in one
+# command; from then on, everything comes from Git.
+#
+# How app-of-apps works: this root Application watches the folder apps/ in setu-gitops. Every file in apps/ is
+# itself an Application (cert-manager, Sealed Secrets, CNPG, Setu staging, ...). Add a file there and Argo CD
+# installs that app; delete it and the app goes away. The root is the only Application not stored in setu-gitops.
+# (Alternative not taken: `kubectl apply -f root.yaml` after the install: one more manual step to forget.)
+extraObjects:
+  - apiVersion: argoproj.io/v1alpha1
+    kind: Application
+    metadata:
+      name: root
+      namespace: argocd
+      # No `resources-finalizer` here on purpose: deleting the root Application must NOT delete every app it
+      # created (that would take down the shop and its databases). Deleting it only stops Argo CD from managing
+      # them.
+    spec:
+      # `default` = the built-in AppProject that allows any repo and any namespace. Narrower AppProjects
+      # (which repos may deploy into which namespaces) are least-privilege work for Phase 17.
+      project: default
+      source:
+        repoURL: https://github.com/JunayedKader/setu-gitops.git # public: Argo CD needs no credentials
+        targetRevision: main # the root follows the branch: a merged change to apps/ applies within ~3 min
+        path: apps
+      destination:
+        server: https://kubernetes.default.svc # "this cluster" (the one Argo CD runs in)
+        namespace: argocd # the child Application objects live next to Argo CD
+      syncPolicy:
+        automated:
+          prune: true # a file deleted from apps/ removes that Application
+          selfHeal: true # an Application edited by hand in the cluster is put back to what Git says
