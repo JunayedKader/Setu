@@ -5,6 +5,46 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 15 — GitOps (Argo CD) + secrets
+
+#### Added
+- **GitOps repo** [setu-gitops](https://github.com/JunayedKader/setu-gitops) (public): one Argo CD `Application` per
+  file in `apps/` (app-of-apps), cluster settings in `platform/`, each environment's Sealed Secrets in `envs/<env>/`.
+- **Argo CD** (chart 10.20.14, v3.6.7), slim (no Dex, notifications or ApplicationSet), installed by `make argocd`
+  together with the root Application (`deploy/k8s/platform/argocd-root.yaml`); `make argocd-ui` (UI through an SSH
+  tunnel only) and `make argocd-password`. Health rules for Applications (waves between apps) and for disks that wait
+  for their first pod.
+- **Argo CD installs the platform from Git:** Sealed Secrets 0.41.2 (chart 2.22.0, key renewal off), cert-manager
+  v1.22.0, the CloudNativePG operator, the `staging`/`prod` namespaces, and per environment `setu-data-<env>` +
+  `setu-<env>` (multi-source: the chart from this repo at a commit SHA, the sealed secrets from `setu-gitops`).
+- **cert-manager with a local CA:** self-signed root "Setu Local CA" → CA issuer → the gateway's certificate
+  (exact hostnames, 90 days, renewed 30 days early).
+- **Sealed Secrets tooling:** `make sealing-cert`, `make seal ENV=` (seals the chart's own Secret templates offline),
+  `make sealing-key-backup` / `sealing-key-restore`.
+- **Smoke test** (`templates/smoke-test.yaml`): an Argo CD PostSync hook (and Helm post-install/upgrade hook) that
+  checks `/readyz`, `/`, the `/media/` route to SeaweedFS, a refused upload and the HTTPS redirect through the
+  gateway after every deploy.
+- **CI job `gitops`:** after `publish` on `main`, commits the new chart + image SHA for staging to `setu-gitops`
+  with a deploy key (write access to that repo only); never moves staging backwards.
+- **Promotion by PR** (`setu-gitops/.github/workflows/promote.yml`): copies staging's SHA into prod's apps and opens a
+  PR; refuses a version whose chart and image differ.
+- `docs/learn/phase-15-gitops-secrets.md`; runbook section "GitOps (Argo CD)".
+
+#### Changed
+- **Charts:** `secrets.create` (app) and `seaweedfs.s3.createSecret` (data) let the Secrets come from SealedSecrets;
+  the schema checks secret values only when the chart makes the Secret. Argo CD sync waves: the migrate Job is a Sync
+  hook in wave 1, web/worker/beat are wave 2; the backups disk is never pruned or deleted by Argo CD.
+- **Ansible role `gateway`:** no longer makes a certificate (cert-manager does); it removes the Phase 14 openssl
+  certificate and points the HTTPS listener at Secret `setu-gateway-cert`.
+- **SSH key** for `make cluster` and the remote targets comes from `SETU_SSH_KEY` (no fixed key name in
+  `ansible.cfg`).
+- **Prod is slim** on the single t3.medium: 1 web replica, worker concurrency 1 (set in `setu-gitops`).
+- CI `helm` job also renders both charts the Argo CD way (no Secrets, no secrets file).
+
+#### Security
+- No plaintext secret in either repo: Sealed Secrets bound to name + namespace (a copied or tampered one is refused).
+- Staging's S3 keys rotated after one was printed in a local session's output (never committed).
+
 ### Phase 14 — Helm chart + deploy to k3s
 
 #### Added
