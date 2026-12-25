@@ -339,6 +339,82 @@ jobs:
           echo "### Pushed \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
+  # gitops (Phase 15): deploy to staging = one commit in setu-gitops.
+  # After `publish` pushed this commit's image, point staging at it: the chart
+  # (targetRevision) and the image tag move together to the same commit SHA.
+  # Argo CD in the cluster sees the commit and deploys it; nobody runs kubectl.
+  # Prod is NOT touched here: it moves only by a reviewed PR in setu-gitops.
+  #
+  # Access: a DEPLOY KEY (secret GITOPS_DEPLOY_KEY) = an SSH key that can write
+  # to setu-gitops ONLY. (Alternative not taken: a personal access token, which
+  # reaches every repo of the account.)
+  # Never backwards: two quick merges can finish out of order. If staging
+  # already runs a NEWER commit (ours is its ancestor), this run does nothing.
+  # The SHA reaches the shell through `env`, never pasted into the script
+  # (the usual guard against script injection in workflows).
+  # ---------------------------------------------------------------------------
+  gitops:
+    needs: publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    # One staging update at a time, never cancelled half-way.
+    concurrency:
+      group: gitops-staging
+      cancel-in-progress: false
+    steps:
+      - name: Check out Setu (full history, for the never-backwards check)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          path: setu
+      - name: Check out setu-gitops with the deploy key
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/setu-gitops
+          ssh-key: ${{ secrets.GITOPS_DEPLOY_KEY }}
+          path: gitops
+      - name: Point staging at this commit (chart and image)
+        working-directory: gitops
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          current=$(grep -oE 'targetRevision: [0-9a-f]{40}' apps/setu-staging.yaml | head -1 | cut -d' ' -f2)
+          if [ "$current" = "$SHA" ]; then
+            echo "Staging already runs $SHA."; echo "SKIP=1" >> "$GITHUB_ENV"; exit 0
+          fi
+          if git -C ../setu merge-base --is-ancestor "$SHA" "$current" 2>/dev/null; then
+            echo "::warning::Staging already runs a newer commit ($current); not moving it back."
+            echo "SKIP=1" >> "$GITHUB_ENV"; exit 0
+          fi
+          sed -i -E "s/(targetRevision: )[0-9a-f]{40}/\1${SHA}/" apps/setu-staging.yaml apps/setu-data-staging.yaml
+          sed -i -E "s/^(            tag: )[0-9a-f]{40}/\1${SHA}/" apps/setu-staging.yaml
+          # Exactly what we expect changed, nothing else: chart + image in the app, chart in the data app.
+          test "$(grep -c "$SHA" apps/setu-staging.yaml)" -eq 2
+          test "$(grep -c "$SHA" apps/setu-data-staging.yaml)" -eq 1
+          git diff --stat
+      - name: Commit and push to setu-gitops (retry if it moved meanwhile)
+        if: env.SKIP != '1'
+        working-directory: gitops
+        env:
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "deploy(staging): setu ${SHA::7}" -m "Image and chart from Setu commit ${SHA}. CI run: ${RUN_URL}"
+          for attempt in 1 2 3; do
+            git push origin HEAD:main && break
+            [ "$attempt" = 3 ] && exit 1
+            git pull --rebase origin main
+          done
+          echo "### Staging → \`${SHA::7}\` (Argo CD deploys it within ~3 min)" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
   # pip-audit (Phase 11): fail if any locked Python dependency, dev tools
   # included, has a known vulnerability (PyPI advisory database / OSV).
   # Runs in parallel with lint: it needs only uv.lock, not the code.
