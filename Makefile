@@ -151,9 +151,11 @@ scan: image ## Trivy: report HIGH/CRITICAL, then CI's gate (fail on a fixable CR
 # needs your SSH key and writes the kubeconfig to ~/.kube.
 # Needs: ansible-core (uv tool install ansible-core==2.22.1, same pin as
 #        ANSIBLE_CORE below) and
-#        SETU_NODE_IP=<the server's public IP> in your shell.
+#        SETU_NODE_IP=<the server's public IP> in your shell, and the SSH key in
+#        SETU_SSH_KEY (see SSH_KEY below).
 # Ansible ignores ansible.cfg in a world-writable folder, and /mnt/<drive>
 # looks world-writable from WSL: run these from the WSL copy (~/setu).
+# --private-key: Ansible uses the same key as every other target here.
 # -----------------------------------------------------------------------------
 ANSIBLE_DIR  := deploy/ansible
 CLUSTER_LOG  := /tmp/setu-cluster-check.log
@@ -163,11 +165,11 @@ ANSIBLE_CORE := ansible-core==2.22.1
 cluster: ## Turn the server at SETU_NODE_IP into a hardened k3s node (safe to re-run)
 	@test -n "$${SETU_NODE_IP:-}" || { echo "Set SETU_NODE_IP=<server public IP> first."; exit 1; }
 	cd $(ANSIBLE_DIR) && ansible-galaxy collection install -r requirements.yml
-	cd $(ANSIBLE_DIR) && ansible-playbook site.yml
+	cd $(ANSIBLE_DIR) && ansible-playbook site.yml --private-key $(SSH_KEY)
 
 cluster-check: ## Re-run the playbook; fail unless it changes nothing (idempotency)
 	@test -n "$${SETU_NODE_IP:-}" || { echo "Set SETU_NODE_IP=<server public IP> first."; exit 1; }
-	cd $(ANSIBLE_DIR) && ansible-playbook site.yml | tee $(CLUSTER_LOG)
+	cd $(ANSIBLE_DIR) && ansible-playbook site.yml --private-key $(SSH_KEY) | tee $(CLUSTER_LOG)
 	@grep -Eq 'changed=0 +unreachable=0 +failed=0' $(CLUSTER_LOG) \
 	  || { echo "NOT idempotent: the second run changed something (see PLAY RECAP above)."; exit 1; }
 	@echo "Idempotent: the second run changed nothing."
@@ -196,7 +198,11 @@ ansible-lint: ## Lint the Ansible playbook and roles (ansible-lint, pinned)
 # `--wait` returns only when the operator's pod is Ready.
 # Argo CD takes this over in Phase 15.
 # -----------------------------------------------------------------------------
-SSH_KEY         := $(HOME)/.ssh/setu_ec2
+# The SSH private key for the server (WSL path). A setting, not a fixed name:
+# put `export SETU_SSH_KEY=~/.ssh/<key>` in ~/.bashrc once; a new key pair then
+# needs no edit here. `make … SSH_KEY=<path>` still overrides it for one run.
+# Default: the Phase 13 key name.
+SSH_KEY         ?= $(or $(SETU_SSH_KEY),$(HOME)/.ssh/setu_ec2)
 REMOTE          := ubuntu@$${SETU_NODE_IP}
 # Connection sharing: the first ssh/rsync opens one connection and keeps it for 60 s; the following ones reuse
 # it. Without it, `make platform` and friends open several connections in a few seconds, and the server's ufw
