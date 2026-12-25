@@ -58,8 +58,10 @@ fmt: .env ## Auto-fix lint issues and format code
 # pip-audit job: uv exports the exact locked versions with hashes, and a pinned
 # pip-audit runs in a throwaway environment (uvx), so it's not a project dependency.
 PIP_AUDIT := pip-audit@2.10.1
+# Accepted findings: keep in step with the pip-audit job in ci.yml, which says why.
+PIP_AUDIT_IGNORE := --ignore-vuln CVE-2026-137940
 audit: .env ## Check locked dependencies for known vulnerabilities (pip-audit)
-	$(RUN) sh -c "uv export --frozen --all-groups --no-emit-project --format requirements-txt -o /tmp/requirements-audit.txt && uvx $(PIP_AUDIT) --strict --disable-pip --require-hashes -r /tmp/requirements-audit.txt --progress-spinner off"
+	$(RUN) sh -c "uv export --frozen --all-groups --no-emit-project --format requirements-txt -o /tmp/requirements-audit.txt && uvx $(PIP_AUDIT) --strict --disable-pip --require-hashes -r /tmp/requirements-audit.txt --progress-spinner off $(PIP_AUDIT_IGNORE)"
 
 migrate: .env ## Apply database migrations
 	$(RUN) python manage.py migrate

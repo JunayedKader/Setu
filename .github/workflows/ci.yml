@@ -426,6 +426,11 @@ jobs:
   #   --strict: a package it can't check is a failure, not a skip
   # A finding with no fix yet can be ignored with --ignore-vuln <ID>, but only
   # with the owner's approval and a comment saying why.
+  # Ignored now (owner approved 2026-12-25):
+  #   CVE-2026-137940 (Pillow <= 13.0.0): dividing pixels with ImageMath can crash
+  #     the process. No fixed release exists yet. Setu never uses ImageMath, and
+  #     uploads must be JPEG, PNG or WebP (the known attack needs a TIFF).
+  #     Remove the flag here and in the Makefile once Pillow ships a fix.
   # Alternative not taken: Dependabot alerts only (they report, they don't
   # block a merge). Dependabot comes in Phase 12 to open the update PRs.
   # ---------------------------------------------------------------------------
@@ -441,7 +446,7 @@ jobs:
       - name: Export locked dependencies
         run: uv export --frozen --all-groups --no-emit-project --format requirements-txt -o requirements-audit.txt
       - name: pip-audit
-        run: uvx pip-audit@2.10.1 --strict --disable-pip --require-hashes -r requirements-audit.txt --progress-spinner off
+        run: uvx pip-audit@2.10.1 --strict --disable-pip --require-hashes -r requirements-audit.txt --progress-spinner off --ignore-vuln CVE-2026-137940
 
   # ---------------------------------------------------------------------------
   # gitleaks: scan the whole git history for committed secrets.

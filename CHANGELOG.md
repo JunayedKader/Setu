@@ -44,6 +44,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 #### Security
 - No plaintext secret in either repo: Sealed Secrets bound to name + namespace (a copied or tampered one is refused).
 - Staging's S3 keys rotated after one was printed in a local session's output (never committed).
+- Django 5.2.20 (seven security fixes). `pip-audit` ignores one Pillow finding, CVE-2026-137940: no fixed release yet,
+  and Setu never uses the affected `ImageMath` module.
 
 ### Phase 14 — Helm chart + deploy to k3s
 
