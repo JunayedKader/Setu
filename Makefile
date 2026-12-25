@@ -245,11 +245,15 @@ platform: deploy-sync ## Create the staging/prod namespaces and install the Clou
 ARGOCD_CHART_REPO := https://argoproj.github.io/argo-helm
 ARGOCD_CHART_VER  := 10.20.14
 
-argocd: deploy-sync ## Install/upgrade Argo CD in namespace argocd (safe to re-run)
+# Two steps, in this order: (1) the chart, which also installs the CRDs that
+# define the type "Application"; (2) the root Application, which can only be
+# created once that type exists. From then on Argo CD installs the rest from Git.
+argocd: deploy-sync ## Install/upgrade Argo CD in namespace argocd, then its root app (safe to re-run)
 	$(REMOTE_SSH) '$(REMOTE_ENV); \
 	  helm upgrade --install argocd argo-cd --repo $(ARGOCD_CHART_REPO) \
 	    --version $(ARGOCD_CHART_VER) --namespace argocd --create-namespace \
 	    -f deploy/k8s/platform/argocd-values.yaml --wait --timeout 10m; \
+	  kubectl apply -f deploy/k8s/platform/argocd-root.yaml; \
 	  kubectl -n argocd get pods'
 
 # Open the Argo CD web UI at http://localhost:8080 WITHOUT exposing it to the
