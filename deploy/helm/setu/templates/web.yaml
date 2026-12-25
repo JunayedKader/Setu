@@ -24,6 +24,9 @@ metadata:
   name: setu-web
   labels:
     {{- include "setu.labels" (dict "root" $ "component" "web") | nindent 4 }}
+  annotations:
+    # Argo CD (Phase 15): wave 2, after the migration Job (wave 1) has succeeded. Helm ignores it.
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   replicas: {{ .Values.web.replicas }}
   # Rolling upgrade: start one extra new pod (maxSurge 1) and remove an old one only after a new one is Ready

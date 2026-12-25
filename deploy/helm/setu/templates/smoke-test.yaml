@@ -1,0 +1,84 @@
+{{- /*
+Smoke test (Phase 15): after every deploy, a few requests the way a visitor makes them, THROUGH THE GATEWAY with the
+real hostname. "Synced + Healthy" only proves every pod passes its own probe; this proves the shop actually works
+from the front door: route, HTTPS redirect, Django, database, Redis, and the /media/ route to SeaweedFS.
+
+Argo CD: a PostSync hook, so it runs after every resource is Synced and Healthy. If a check fails, the sync is
+marked Failed in Argo CD (nothing is rolled back automatically: the migration already ran, so going back is a
+deliberate `git revert`, decided by a person). `make app`: the same Job as a Helm post-install/post-upgrade hook.
+BeforeHookCreation: the last run's Job and its log stay until the next deploy.
+
+--connect-to: talk to Traefik's in-cluster Service, but send the real hostname (Host header and TLS SNI), so the
+gateway routes exactly as for a browser. -k: the Job can't read our CA (it lives in namespace cert-manager); the
+certificate's trust is checked from the laptop instead. The first check retries for up to 60 s: right after a sync,
+Traefik may need a moment to pick up a new route.
+(Alternative not taken: an Argo CD Rollouts analysis or a separate synthetic-monitoring tool: much more machinery
+for the same five requests.)
+*/ -}}
+{{- if .Values.smokeTest.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: setu-smoke-test
+  labels:
+    {{- include "setu.labels" (dict "root" $ "component" "smoke-test") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0 # no blind retries: a failed check is the answer (the script waits for the route by itself)
+  activeDeadlineSeconds: 180
+  template:
+    metadata:
+      labels:
+        {{- include "setu.labels" (dict "root" $ "component" "smoke-test") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: smoke-test
+          image: {{ .Values.smokeTest.image }}
+          env:
+            - name: HOST
+              value: {{ .Values.host | quote }}
+            - name: GW
+              value: {{ .Values.smokeTest.gatewayService | quote }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -u
+              C="curl -sS -k --max-time 10 --connect-to $HOST:443:$GW:443 --connect-to $HOST:80:$GW:80 -o /tmp/body"
+              fail=0
+              # check NAME EXPECTED_STATUS CURL_ARGS... : prints one line, remembers a failure
+              check() {
+                name=$1; want=$2; shift 2
+                got=$($C -w '%{http_code}' "$@" 2>/tmp/err) || got="000 ($(cat /tmp/err))"
+                case "$got" in $want) echo "PASS $name: $got" ;; *) echo "FAIL $name: got $got, want $want"; fail=1 ;; esac
+              }
+              # wait up to 60 s for the shop to answer through the gateway
+              i=0
+              until [ "$($C -w '%{http_code}' https://$HOST/readyz 2>/dev/null)" = 200 ] || [ $i -ge 12 ]; do i=$((i+1)); sleep 5; done
+              check "readyz (web, database, redis)" 200 "https://$HOST/readyz"
+              check "home page" 200 "https://$HOST/"
+              check "missing photo answered by SeaweedFS" 404 "https://$HOST/media/smoke-test-missing.jpg"
+              grep -q NoSuchKey /tmp/body && echo "PASS   ...and the 404 came from SeaweedFS (NoSuchKey)" \
+                || { echo "FAIL   ...but the 404 did NOT come from SeaweedFS: the /media/ route is wrong"; fail=1; }
+              check "upload through the front door refused" "40[345]" -X PUT --data smoke "https://$HOST/media/smoke-test.txt"
+              check "http redirects to https" 301 "http://$HOST/"
+              [ $fail = 0 ] && echo "SMOKE TEST PASSED" || { echo "SMOKE TEST FAILED"; exit 1; }
+          securityContext:
+            {{- include "setu.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.smokeTest.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 8Mi
+{{- end }}

@@ -8,6 +8,14 @@ rolling upgrade, OLD pods run against the NEW schema for a minute.
 
 (Alternatives not taken: an initContainer in the web pods, which runs once per pod, so 2 replicas = 2 migrations
 racing each other; running migrate at container start, same problem, and a slow migration fails the probes.)
+
+Argo CD (Phase 15) turns Helm's pre-install hooks into PreSync hooks, which run BEFORE every normal resource,
+including the SealedSecret that becomes setu-secrets. On a first deploy the migration would then wait forever for
+a Secret that only comes after it. So for Argo CD this Job is a Sync-phase hook in wave 1: after wave 0 (the
+SealedSecret, Services, route), before wave 2 (web, worker, beat). Argo CD waits for each wave to be healthy, and a
+Job is healthy once it has succeeded. Argo CD's own hook annotations win over Helm's; Helm ignores them, so
+`make app` still runs this as a pre-install/pre-upgrade hook.
+BeforeHookCreation: the previous run's Job is deleted only when the next one starts, so its logs stay readable.
 */ -}}
 apiVersion: batch/v1
 kind: Job
@@ -17,6 +25,9 @@ metadata:
     {{- include "setu.labels" (dict "root" $ "component" "migrate") | nindent 4 }}
   annotations:
     {{- include "setu.preHook" (dict "weight" 0) | nindent 4 }}
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   # Retry twice (e.g. the database restarting at that moment), then give up and fail the upgrade.
   backoffLimit: 2

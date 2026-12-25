@@ -19,7 +19,8 @@ RUN     := $(COMPOSE) run --rm web
 # stop `make test` from running.
 .PHONY: help up down logs test lint fmt audit migrate seed erd shell \
         backup restore-test restore perf-up load-smoke load image scan \
-        cluster cluster-check ansible-lint deploy-sync platform data app load-k8s backup-k8s restore-test-k8s
+        cluster cluster-check ansible-lint deploy-sync platform data app load-k8s backup-k8s restore-test-k8s \
+        argocd argocd-ui argocd-password sealing-cert seal sealing-key-backup sealing-key-restore
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-13s %s\n", $$1, $$2}'
@@ -57,8 +58,10 @@ fmt: .env ## Auto-fix lint issues and format code
 # pip-audit job: uv exports the exact locked versions with hashes, and a pinned
 # pip-audit runs in a throwaway environment (uvx), so it's not a project dependency.
 PIP_AUDIT := pip-audit@2.10.1
+# Accepted findings: keep in step with the pip-audit job in ci.yml, which says why.
+PIP_AUDIT_IGNORE := --ignore-vuln CVE-2026-137940
 audit: .env ## Check locked dependencies for known vulnerabilities (pip-audit)
-	$(RUN) sh -c "uv export --frozen --all-groups --no-emit-project --format requirements-txt -o /tmp/requirements-audit.txt && uvx $(PIP_AUDIT) --strict --disable-pip --require-hashes -r /tmp/requirements-audit.txt --progress-spinner off"
+	$(RUN) sh -c "uv export --frozen --all-groups --no-emit-project --format requirements-txt -o /tmp/requirements-audit.txt && uvx $(PIP_AUDIT) --strict --disable-pip --require-hashes -r /tmp/requirements-audit.txt --progress-spinner off $(PIP_AUDIT_IGNORE)"
 
 migrate: .env ## Apply database migrations
 	$(RUN) python manage.py migrate
@@ -150,9 +153,11 @@ scan: image ## Trivy: report HIGH/CRITICAL, then CI's gate (fail on a fixable CR
 # needs your SSH key and writes the kubeconfig to ~/.kube.
 # Needs: ansible-core (uv tool install ansible-core==2.22.1, same pin as
 #        ANSIBLE_CORE below) and
-#        SETU_NODE_IP=<the server's public IP> in your shell.
+#        SETU_NODE_IP=<the server's public IP> in your shell, and the SSH key in
+#        SETU_SSH_KEY (see SSH_KEY below).
 # Ansible ignores ansible.cfg in a world-writable folder, and /mnt/<drive>
 # looks world-writable from WSL: run these from the WSL copy (~/setu).
+# --private-key: Ansible uses the same key as every other target here.
 # -----------------------------------------------------------------------------
 ANSIBLE_DIR  := deploy/ansible
 CLUSTER_LOG  := /tmp/setu-cluster-check.log
@@ -162,11 +167,11 @@ ANSIBLE_CORE := ansible-core==2.22.1
 cluster: ## Turn the server at SETU_NODE_IP into a hardened k3s node (safe to re-run)
 	@test -n "$${SETU_NODE_IP:-}" || { echo "Set SETU_NODE_IP=<server public IP> first."; exit 1; }
 	cd $(ANSIBLE_DIR) && ansible-galaxy collection install -r requirements.yml
-	cd $(ANSIBLE_DIR) && ansible-playbook site.yml
+	cd $(ANSIBLE_DIR) && ansible-playbook site.yml --private-key $(SSH_KEY)
 
 cluster-check: ## Re-run the playbook; fail unless it changes nothing (idempotency)
 	@test -n "$${SETU_NODE_IP:-}" || { echo "Set SETU_NODE_IP=<server public IP> first."; exit 1; }
-	cd $(ANSIBLE_DIR) && ansible-playbook site.yml | tee $(CLUSTER_LOG)
+	cd $(ANSIBLE_DIR) && ansible-playbook site.yml --private-key $(SSH_KEY) | tee $(CLUSTER_LOG)
 	@grep -Eq 'changed=0 +unreachable=0 +failed=0' $(CLUSTER_LOG) \
 	  || { echo "NOT idempotent: the second run changed something (see PLAY RECAP above)."; exit 1; }
 	@echo "Idempotent: the second run changed nothing."
@@ -195,7 +200,11 @@ ansible-lint: ## Lint the Ansible playbook and roles (ansible-lint, pinned)
 # `--wait` returns only when the operator's pod is Ready.
 # Argo CD takes this over in Phase 15.
 # -----------------------------------------------------------------------------
-SSH_KEY         := $(HOME)/.ssh/setu_ec2
+# The SSH private key for the server (WSL path). A setting, not a fixed name:
+# put `export SETU_SSH_KEY=~/.ssh/<key>` in ~/.bashrc once; a new key pair then
+# needs no edit here. `make … SSH_KEY=<path>` still overrides it for one run.
+# Default: the Phase 13 key name.
+SSH_KEY         ?= $(or $(SETU_SSH_KEY),$(HOME)/.ssh/setu_ec2)
 REMOTE          := ubuntu@$${SETU_NODE_IP}
 # Connection sharing: the first ssh/rsync opens one connection and keeps it for 60 s; the following ones reuse
 # it. Without it, `make platform` and friends open several connections in a few seconds, and the server's ufw
@@ -233,6 +242,123 @@ platform: deploy-sync ## Create the staging/prod namespaces and install the Clou
 	    --version $(CNPG_CHART_VER) --namespace cnpg-system --create-namespace \
 	    -f deploy/k8s/platform/cloudnative-pg-values.yaml --wait --timeout 5m; \
 	  kubectl -n cnpg-system get pods'
+
+# -----------------------------------------------------------------------------
+# Argo CD (Phase 15): the one thing installed by hand. After it, everything is
+# installed BY Argo CD from the setu-gitops repo (GitOps). Runs on the server,
+# like `platform`, for the same slow-link reason.
+# Values: deploy/k8s/platform/argocd-values.yaml (slim: no Dex, no
+# notifications, no ApplicationSet).
+# -----------------------------------------------------------------------------
+ARGOCD_CHART_REPO := https://argoproj.github.io/argo-helm
+ARGOCD_CHART_VER  := 10.20.14
+
+# Two steps, in this order: (1) the chart, which also installs the CRDs that
+# define the type "Application"; (2) the root Application, which can only be
+# created once that type exists. From then on Argo CD installs the rest from Git.
+argocd: deploy-sync ## Install/upgrade Argo CD in namespace argocd, then its root app (safe to re-run)
+	$(REMOTE_SSH) '$(REMOTE_ENV); \
+	  helm upgrade --install argocd argo-cd --repo $(ARGOCD_CHART_REPO) \
+	    --version $(ARGOCD_CHART_VER) --namespace argocd --create-namespace \
+	    -f deploy/k8s/platform/argocd-values.yaml --wait --timeout 10m; \
+	  kubectl apply -f deploy/k8s/platform/argocd-root.yaml; \
+	  kubectl -n argocd get pods'
+
+# Open the Argo CD web UI at http://localhost:8080 WITHOUT exposing it to the
+# internet. Two hops, both private:
+#   laptop:8080 --(ssh -L, encrypted)--> server:8080 --(kubectl port-forward)--> argocd-server Service:80
+# Stop with Ctrl+C. Log in as `admin`; the first password is in the Secret
+# argocd-initial-admin-secret (`make argocd-password`).
+# (Alternative not taken: an HTTPRoute on the public gateway.)
+argocd-ui: ## Open the Argo CD UI on http://localhost:8080 through an SSH tunnel (Ctrl+C to stop)
+	@test -n "$${SETU_NODE_IP:-}" || { echo "Set SETU_NODE_IP=<server public IP> first."; exit 1; }
+	@echo "Argo CD UI: http://localhost:8080  (user: admin; password: make argocd-password)"
+	ssh $(SSH_OPTS) -L 8080:localhost:8080 $(REMOTE) \
+	  'export KUBECONFIG=$$HOME/.kube/config; kubectl -n argocd port-forward svc/argocd-server 8080:80'
+
+# Prints the generated first admin password to YOUR terminal. Change it in the
+# UI (User Info -> Update password), then delete this Secret: Argo CD doesn't
+# need it after the first login.
+argocd-password: ## Print the first Argo CD admin password
+	@$(REMOTE_SSH) 'export KUBECONFIG=$$HOME/.kube/config; \
+	  kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d; echo'
+
+# -----------------------------------------------------------------------------
+# Sealed Secrets (Phase 15): secrets go into the PUBLIC setu-gitops repo only
+# encrypted. The controller in the cluster holds the private key; we lock with
+# its public certificate on the laptop, so plain secrets never leave it.
+#
+#   make sealing-cert           save the controller's PUBLIC cert into setu-gitops (safe to commit)
+#   make seal ENV=staging       secrets/<env>.yaml -> envs/<env>/sealed/*.yaml in setu-gitops
+#   make sealing-key-backup     save the PRIVATE key to the laptop (gitignored)
+#   make sealing-key-restore    put it back on a NEW server, BEFORE `make argocd`
+#
+# Needs kubeseal $(KUBESEAL_VER) and helm on the laptop (WSL), and the
+# setu-gitops clone at GITOPS_DIR (default: next to this repo).
+# -----------------------------------------------------------------------------
+KUBESEAL_VER := 0.41.2
+GITOPS_DIR   ?= ../setu-gitops
+SEALING_CERT  = $(GITOPS_DIR)/sealed-secrets-cert.pem
+# The private key backup. deploy/helm/secrets/*.yaml is gitignored (only the .example file is committed).
+SEALING_KEY  := deploy/helm/secrets/sealing-key.yaml
+# The controller's key pairs are Secrets in kube-system with this label.
+SEALING_LABEL := sealedsecrets.bitnami.com/sealed-secrets-key
+
+# Only the certificate (tls.crt), never the key (tls.key). Read with kubectl on
+# the server, so the laptop needs no kubeseal-to-cluster connection.
+sealing-cert: ## Save the Sealed Secrets controller's PUBLIC certificate into setu-gitops (safe to commit)
+	$(REMOTE_SSH) 'export KUBECONFIG=$$HOME/.kube/config; \
+	  kubectl -n kube-system get secret -l $(SEALING_LABEL)=active -o jsonpath="{.items[0].data.tls\.crt}" | base64 -d' \
+	  > $(SEALING_CERT)
+	openssl x509 -in $(SEALING_CERT) -noout -subject -enddate
+
+# Each Secret is rendered by the chart's OWN template (helm template
+# --show-only), so its shape is defined in one place, then locked by kubeseal
+# with the public cert. Scope "strict" (kubeseal's default): the result unlocks
+# only under the same name AND namespace, so staging's can't be replayed in prod.
+# host=seal.invalid: the app chart's schema needs some host; the Secret doesn't use it.
+# STRIP_HELM drops Helm-only metadata before sealing: hook annotations (a hook
+# means nothing outside `helm install`) and the chart/version labels (they'd be
+# frozen into the SealedSecret and go stale on the next release).
+STRIP_HELM := sed -E '/helm\.sh\/|app\.kubernetes\.io\/(version|managed-by)/d'
+seal: ## Encrypt secrets/<ENV>.yaml into SealedSecrets in setu-gitops (ENV=staging|prod)
+	@test -f deploy/helm/secrets/$(ENV).yaml || { echo "Missing deploy/helm/secrets/$(ENV).yaml (see staging.example.yaml)."; exit 1; }
+	@test -f $(SEALING_CERT) || { echo "Missing $(SEALING_CERT): run make sealing-cert first."; exit 1; }
+	@kubeseal --version | grep -q '$(KUBESEAL_VER)' || { echo "kubeseal $(KUBESEAL_VER) needed (same version as the controller)."; exit 1; }
+	mkdir -p $(GITOPS_DIR)/envs/$(ENV)/sealed
+	helm template setu-data deploy/helm/setu-data --namespace $(ENV) \
+	    -f deploy/helm/setu-data/values-$(ENV).yaml -f deploy/helm/secrets/$(ENV).yaml \
+	    --set-file backup.script=deploy/docker/backup/backup.sh \
+	    --show-only templates/seaweedfs-config.yaml \
+	  | $(STRIP_HELM) \
+	  | kubeseal --cert $(SEALING_CERT) --namespace $(ENV) --format yaml \
+	  > $(GITOPS_DIR)/envs/$(ENV)/sealed/setu-s3.yaml
+	helm template setu deploy/helm/setu --namespace $(ENV) \
+	    -f deploy/helm/setu/values-$(ENV).yaml -f deploy/helm/secrets/$(ENV).yaml \
+	    --set host=seal.invalid \
+	    --show-only templates/secret.yaml \
+	  | $(STRIP_HELM) \
+	  | kubeseal --cert $(SEALING_CERT) --namespace $(ENV) --format yaml \
+	  > $(GITOPS_DIR)/envs/$(ENV)/sealed/setu-secrets.yaml
+	@echo "Sealed into $(GITOPS_DIR)/envs/$(ENV)/sealed/: review, commit and push setu-gitops."
+
+# The key pair(s) as YAML, minus the fields that tie them to THIS cluster
+# (uid, resourceVersion, creationTimestamp), so they can be applied to a new
+# one. umask 077: the file is readable by you only. Never print or commit it.
+sealing-key-backup: ## Save the Sealed Secrets PRIVATE key to the laptop (gitignored)
+	umask 077; $(REMOTE_SSH) 'export KUBECONFIG=$$HOME/.kube/config; \
+	  kubectl -n kube-system get secret -l $(SEALING_LABEL) -o yaml' \
+	  | grep -vE '^\s+(resourceVersion|uid|creationTimestamp):' > $(SEALING_KEY)
+	@echo "Saved $$(grep -c 'kind: Secret' $(SEALING_KEY)) key(s) to $(SEALING_KEY) (never commit or share it)."
+
+# On a new server: run after `make cluster` and BEFORE `make argocd`. The
+# controller then starts with the old key and unlocks everything in Git. (If
+# it's already running, the pod restart makes it load the restored key.)
+sealing-key-restore: ## Put the backed-up Sealed Secrets key on the server (new server: before make argocd)
+	@test -f $(SEALING_KEY) || { echo "Missing $(SEALING_KEY): no backup to restore."; exit 1; }
+	$(REMOTE_SSH) 'export KUBECONFIG=$$HOME/.kube/config; \
+	  kubectl apply -f - && kubectl -n kube-system delete pod -l app.kubernetes.io/name=sealed-secrets --ignore-not-found' \
+	  < $(SEALING_KEY)
 
 # The data services of one environment: `make data ENV=staging` (or ENV=prod).
 # Values: the chart's defaults, then values-<env>.yaml, then the secrets file;

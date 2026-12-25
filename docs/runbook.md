@@ -3,7 +3,7 @@
 How to deploy, roll back, back up and restore Setu, and where to look when something is wrong.
 
 **Environments: Docker Compose** (dev, laptop or VM) and, from Phase 14, **k3s on EC2** (`staging` and `prod`
-namespaces, see "Kubernetes (k3s)" below). Argo CD arrives in Phase 15. Commands run from the repo root in WSL.
+namespaces, see "GitOps (Argo CD)" and "Kubernetes (k3s)" below). Commands run from the repo root in WSL.
 
 ---
 
@@ -113,6 +113,77 @@ kubectl get nodes; kubectl get pods -A
   On the server: `sudo k3s kubectl …`.
 - **Cost:** stop the instance when not in use (the disk still costs ~$3/month); terminate it when done, and check
   EC2 → Volumes is empty. A monthly AWS budget alert is set.
+
+---
+
+## GitOps (Argo CD) — Phase 15
+
+**On k3s, deploys happen through Git, not `make app`.** Argo CD in the cluster reads
+[setu-gitops](https://github.com/JunayedKader/setu-gitops) and makes the cluster match it. The Phase 14 `make data` /
+`make app` targets still work, but Argo CD's self-heal undoes anything they change that Git doesn't say: use them
+only on a cluster without Argo CD. Laptop setup (WSL, `~/.bashrc`): `export SETU_SSH_KEY=~/.ssh/<key>`; per server:
+`export SETU_NODE_IP=<public IPv4>`.
+
+### Deploy
+
+- **Staging:** merge a PR to Setu's `main`. CI builds and scans the image, `publish` pushes it, and the job `gitops`
+  commits the new SHA (chart + image) to `setu-gitops`. Argo CD deploys it within ~3 min: SealedSecrets → migration
+  (Sync hook, must succeed) → web/worker/beat → smoke test (PostSync). Nothing to run by hand.
+- **Prod:** in `setu-gitops`, **Actions → Promote staging to prod → Run workflow**. It opens a PR copying staging's
+  SHA into `apps/setu-prod.yaml` + `apps/setu-data-prod.yaml`. Check that `setu-staging`'s last sync **Succeeded**
+  (smoke test included), then merge. Argo CD deploys prod.
+- **Watch it:** `make argocd-ui` → http://localhost:8080 (user `admin`), or on the server
+  `kubectl -n argocd get applications` and `kubectl -n <env> logs job/setu-smoke-test`.
+- **A smoke test failure** marks the sync Failed (Argo CD UI, red). Nothing is rolled back automatically: decide,
+  then roll back (below) or fix forward.
+
+### Roll back
+
+```bash
+# in setu-gitops: revert the commit that deployed the bad version (CI's "deploy(staging): …" or the prod PR's merge)
+git revert <sha> && git push
+```
+
+- If the failed sync is still **retrying** the bad commit, it keeps that revision: terminate it (UI: Terminate, or
+  `kubectl -n argocd exec argocd-application-controller-0 -- argocd app terminate-op argocd/<app> --core` on the
+  server) so the revert deploys.
+- **Migrations are not undone** by a revert (same rule as Compose above): safe when the bad release only expanded
+  the schema; otherwise restore a backup.
+- CI never moves staging backwards on its own; after a revert, the next merge to `main` moves it forward again.
+
+### Change a secret
+
+Edit `deploy/helm/secrets/<env>.yaml` (gitignored), then `make seal ENV=<env>` (needs the `setu-gitops` clone next to
+this repo and kubeseal 0.41.2), commit + push `setu-gitops`. The controller updates the Secret, but **running pods keep
+the old values**: `kubectl -n <env> rollout restart deploy/setu-web deploy/setu-worker deploy/setu-beat` (and
+`statefulset/setu-seaweedfs` for the S3 keys).
+
+### New server (rebuild from Git)
+
+```bash
+make cluster && make cluster-check          # k3s, hardening, gateway; changed=0 on the second run
+make sealing-key-restore                    # BEFORE argocd: the Sealed Secrets key (deploy/helm/secrets/sealing-key.yaml)
+# the local CA, also BEFORE argocd (so the browser's trusted CA stays the same):
+ssh -i $SETU_SSH_KEY ubuntu@$SETU_NODE_IP 'export KUBECONFIG=~/.kube/config; kubectl create namespace cert-manager' \
+  && ssh -i $SETU_SSH_KEY ubuntu@$SETU_NODE_IP 'export KUBECONFIG=~/.kube/config; kubectl apply -f -' \
+     < deploy/helm/secrets/local-ca.yaml
+# in setu-gitops: the new IP (dashes) in apps/setu-staging.yaml, apps/setu-prod.yaml (host) and
+# platform/cert-manager/gateway-certificate.yaml (dnsNames); commit + push
+make argocd                                 # Argo CD + root app; everything else comes from Git
+```
+
+- Check from outside: `https://staging-<ip-dashed>.sslip.io` (the AWS security group must allow 80/443).
+- Without the key backups: a new sealing key → re-run `make sealing-cert` and `make seal` for every environment; a
+  new CA → import the new one into Windows.
+- Watch Postgres's first start (`kubectl -n <env> logs setu-db-1 -c postgres`): once it hung "in recovery mode"
+  and the app user had no password (Open issues in PLAN.md). Fix: delete the pod; then set the password from
+  `setu-db-app` (`ALTER ROLE setu PASSWORD …`, piped into `psql`, never printed).
+
+### Backups of the cluster's keys
+
+`make sealing-key-backup` (Sealed Secrets) and the CA (`kubectl -n cert-manager get secret setu-local-ca -o yaml`
+without `uid`/`resourceVersion`/`creationTimestamp`, into `deploy/helm/secrets/local-ca.yaml`). Both files are
+gitignored and must never be printed or shared. Re-take them only if the keys change (renewal is off).
 
 ---
 

@@ -9,6 +9,9 @@ metadata:
   name: setu-worker
   labels:
     {{- include "setu.labels" (dict "root" $ "component" "worker") | nindent 4 }}
+  annotations:
+    # Argo CD (Phase 15): wave 2, after the migration Job (wave 1) has succeeded. Helm ignores it.
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   replicas: {{ .Values.worker.replicas }}
   strategy:

@@ -1,0 +1,32 @@
+# The ROOT Application of the app-of-apps pattern (Phase 15), applied by `make argocd` right after Argo CD itself.
+#
+# How app-of-apps works: this root Application watches the folder apps/ in setu-gitops. Every file in apps/ is
+# itself an Application (cert-manager, Sealed Secrets, CNPG, Setu staging, ...). Add a file there and Argo CD
+# installs that app; delete it and the app goes away. The root is the only Application not stored in setu-gitops.
+#
+# Why a separate file, applied AFTER `helm install`, and not inside the Argo CD chart (`extraObjects`)? On a brand-
+# new cluster Helm checks every object before installing anything, but the type "Application" only exists once Argo
+# CD's CRDs are installed, so Helm refused the whole install ("no matches for kind Application"). A fresh-server
+# rebuild found this; it had worked before only because Argo CD was already installed.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  # No `resources-finalizer` here on purpose: deleting the root Application must NOT delete every app it created
+  # (that would take down the shop and its databases). Deleting it only stops Argo CD from managing them.
+spec:
+  # `default` = the built-in AppProject that allows any repo and any namespace. Narrower AppProjects (which repos
+  # may deploy into which namespaces) are least-privilege work for Phase 17.
+  project: default
+  source:
+    repoURL: https://github.com/JunayedKader/setu-gitops.git # public: Argo CD needs no credentials
+    targetRevision: main # the root follows the branch: a merged change to apps/ applies within ~3 min
+    path: apps
+  destination:
+    server: https://kubernetes.default.svc # "this cluster" (the one Argo CD runs in)
+    namespace: argocd # the child Application objects live next to Argo CD
+  syncPolicy:
+    automated:
+      prune: true # a file deleted from apps/ removes that Application
+      selfHeal: true # an Application edited by hand in the cluster is put back to what Git says

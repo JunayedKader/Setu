@@ -16,6 +16,9 @@ metadata:
   name: setu-beat
   labels:
     {{- include "setu.labels" (dict "root" $ "component" "beat") | nindent 4 }}
+  annotations:
+    # Argo CD (Phase 15): wave 2, after the migration Job (wave 1) has succeeded. Helm ignores it.
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   replicas: 1
   strategy:
