@@ -1,0 +1,19 @@
+# {{ ansible_managed }}
+# k3s agent configuration (same idea as the server's file: each key is a `k3s agent --<key>` flag).
+
+# The cluster to join, and the secret that proves this machine may join it. The token is why this file is 0600.
+server: https://{{ k3s_agent_server_ip }}:6443
+token: {{ k3s_agent_token }}
+
+node-name: {{ k3s_agent_node_name }}
+
+# Applied only when the node REGISTERS for the first time. To change them later on a running node, use
+# `kubectl label node` / `kubectl taint node` (or delete the node and let it join again).
+node-label:
+{% for label in k3s_agent_node_labels %}
+  - {{ label }}
+{% endfor %}
+node-taint:
+{% for taint in k3s_agent_node_taints %}
+  - {{ taint }}
+{% endfor %}

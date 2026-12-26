@@ -5,20 +5,14 @@
 # never has to call kubectl. Traefik, CoreDNS and metrics-server are installed from this same folder.
 gateway_manifests_dir: /var/lib/rancher/k3s/server/manifests
 
-# The self-signed certificate and its key live here on the server (root only). Phase 15 replaces them with
-# cert-manager; until then browsers show a warning, which is expected.
+# Phase 14 made a self-signed certificate here with openssl. Phase 15 moved certificates to cert-manager (from
+# setu-gitops); the role now only deletes these leftovers on servers built before that.
 gateway_cert_dir: /etc/rancher/k3s/setu-gateway
 
-# Which names the certificate covers. Setu's hostnames have the IP inside the first label, with dashes:
-#   staging-54-146-99-125.sslip.io → 54.146.99.125  (sslip.io is a free public DNS service that answers with the
-#   IP written in the name, so no domain has to be bought.)
-# A wildcard matches exactly ONE label, so `*.sslip.io` covers every such name, whatever the server's IP is. The
-# certificate never has to be remade when the IP changes on a stop/start.
-# (Alternative not taken: `staging.54-146-99-125.sslip.io`, the dotted form. Its wildcard would contain the IP,
-# so every new IP would need a new certificate.)
-gateway_cert_names:
-  - "*.sslip.io"
-gateway_cert_days: 365
-
-# Name of the Kubernetes Secret that holds the certificate. The Gateway's HTTPS listener points at it.
-gateway_tls_secret: setu-gateway-tls
+# Name of the Kubernetes Secret (namespace kube-system) that holds the certificate. The Gateway's HTTPS listener
+# points at it. cert-manager creates and renews it from the Certificate `setu-gateway-cert` in setu-gitops
+# (platform/cert-manager/gateway-certificate.yaml), signed by our local CA.
+# A NEW name on purpose (Phase 14's was setu-gateway-tls, applied by k3s from a manifest file): k3s re-applies
+# its manifest files on its own, so if both k3s and cert-manager wrote the same Secret they would overwrite each
+# other.
+gateway_tls_secret: setu-gateway-cert

@@ -88,5 +88,9 @@ seaweedfs:
   # The app's S3 key pair. No defaults: they come from deploy/helm/secrets/<env>.yaml (`required` fails the
   # install if they're missing, instead of starting with an empty key).
   s3:
+    # true: this chart makes the Secret `setu-s3` from the keys below (`make data`).
+    # false: no Secret from this chart and the keys may stay empty; `setu-s3` comes from a SealedSecret in
+    # setu-gitops instead (Argo CD, Phase 15; `make seal` builds it from this chart's own template).
+    createSecret: true
     accessKey: ""
     secretKey: ""

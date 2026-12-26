@@ -50,6 +50,12 @@ config:
 
 # Secret settings → a Secret. Required values have no default; values.schema.json rejects an empty one.
 secrets:
+  # true: this chart makes the Secret `setu-secrets` from the values below (`make app`, values from the gitignored
+  # deploy/helm/secrets/<env>.yaml).
+  # false: the chart makes no Secret and the values below may stay empty; a Secret with the same name must exist
+  # already. With Argo CD (Phase 15) it comes from a SealedSecret in setu-gitops (`make seal`), which the Sealed
+  # Secrets controller unlocks into `setu-secrets`. Same name either way, so nothing else in the chart changes.
+  create: true
   djangoSecretKey: ""
   fakePaymentWebhookSecret: ""
   sslcommerzStoreId: ""
@@ -102,3 +108,17 @@ migrate:
       memory: 128Mi
     limits:
       memory: 256Mi
+
+# Smoke test after every deploy (Phase 15, templates/smoke-test.yaml): five requests through the gateway.
+smokeTest:
+  enabled: true
+  # Pinned by tag AND digest, like every image here: the tag for humans, the digest so it can't change under us.
+  image: curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
+  # Traefik's Service: the Job talks to the gateway directly, with the shop's real hostname (curl --connect-to).
+  gatewayService: traefik.kube-system.svc.cluster.local
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      memory: 32Mi

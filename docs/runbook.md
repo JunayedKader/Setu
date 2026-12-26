@@ -3,7 +3,7 @@
 How to deploy, roll back, back up and restore Setu, and where to look when something is wrong.
 
 **Environments: Docker Compose** (dev, laptop or VM) and, from Phase 14, **k3s on EC2** (`staging` and `prod`
-namespaces, see "Kubernetes (k3s)" below). Argo CD arrives in Phase 15. Commands run from the repo root in WSL.
+namespaces, see "GitOps (Argo CD)" and "Kubernetes (k3s)" below). Commands run from the repo root in WSL.
 
 ---
 
@@ -83,36 +83,134 @@ make scan                            # HIGH/CRITICAL report, then fail on a fixa
 
 ## The k3s cluster (Phase 13)
 
-One Ubuntu server on AWS EC2 (us-east-1, t3.medium, security group `setu-k3s-sg`: 22 and 6443 from the owner's IP)
-runs a single-node k3s cluster. Ansible (`deploy/ansible/`) builds it; everything below runs in WSL from the WSL
-copy of the repo (`~/setu`; Ansible ignores `ansible.cfg` under `/mnt/d`).
+One or two Ubuntu servers on AWS EC2 (us-east-1, 2 CPUs and 4 GiB each, security group `setu-k3s-sg`) run a k3s
+cluster. Ansible (`deploy/ansible/`) builds it; everything below runs in WSL from the WSL copy of the repo (`~/setu`;
+Ansible ignores `ansible.cfg` under `/mnt/d`).
+
+| Node | Runs | Needed |
+|---|---|---|
+| `setu-k3s` (server) | control plane, Traefik, Argo CD, the shop | always |
+| `setu-monitoring` (agent, Phase 16) | only pods that tolerate its taint: monitoring | optional |
 
 ```bash
 export SETU_NODE_IP=<public IPv4 from the EC2 console>
-make cluster                          # build a fresh server, or repair drift on an existing one
+export SETU_NODE2_IP=<public IPv4 of the second server>   # leave unset for a single-node cluster
+make cluster                          # build fresh servers, or repair drift on existing ones
 make cluster-check                    # re-run; fails unless the run changed nothing
 export KUBECONFIG=~/.kube/setu-k3s.yaml
 kubectl get nodes; kubectl get pods -A
 ```
 
-- **New server:** launch Ubuntu Server LTS (24.04 and 26.04 both tested), t3.medium, key pair `setu-ec2`, security
-  group `setu-k3s-sg`, 30 GiB gp3, credit specification **Standard**; then the commands above. About 2.5 minutes.
-  The first connection trusts the new SSH fingerprint (`accept-new`); a *changed* fingerprint is refused.
-- **After a stop/start** the public IP is new: set `SETU_NODE_IP` and run `make cluster`. It rewrites `tls-san`
+- **New server:** launch Ubuntu Server LTS 24.04 with your key pair, security group `setu-k3s-sg` and 30 GiB; then the
+  commands above (2.5 to 10 minutes). The first connection trusts the new SSH fingerprint (`accept-new`); a *changed*
+  fingerprint is refused. For the type, see "CPU credits" below.
+- **Security group `setu-k3s-sg`:** 22, 6443, 80 and 443 from the owner's IP. With two servers also **All traffic**
+  from **`setu-k3s-sg` itself** (the group as its own source): the servers may talk to each other, nobody else gains
+  access. On top of that ufw opens only the ports in `roles/cluster_network/defaults/main.yml`, only to the other
+  node's private IP.
+- **The second node doesn't join** (`make cluster` stops at "Wait for this node to be Ready"): on that server
+  `sudo journalctl -u k3s-agent -n 50`. A timeout to `https://172.31.x.x:6443` means the security-group rule above is
+  missing.
+- **If a server's public IP changed:** set `SETU_NODE_IP` and run `make cluster`. It rewrites `tls-san`
   (k3s restarts with a new certificate) and the kubeconfig; nothing else changes.
 - **SSH hangs / kubectl times out:** the home IP probably changed. Security group → edit inbound rules → **My IP**
   on both rules.
 - **`Host key verification failed`:** the server's fingerprint differs from `~/.ssh/known_hosts`. Expected after
   terminating an instance and getting the same IP for a new one: `ssh-keygen -R <ip>`, then retry. Unexpected
   otherwise: stop and find out why.
-- **Upgrade k3s:** change `k3s_version` in `deploy/ansible/roles/k3s/defaults/main.yml` (one minor version at a
-  time), `make cluster`. Keep kubectl within one minor version.
+- **Upgrade k3s:** change `k3s_version` in `deploy/ansible/inventory/group_vars/all.yml` (one minor version at a
+  time), `make cluster`: the server first, then the agent. Keep kubectl within one minor version.
 - **Someone changed the server by hand:** `ansible-playbook site.yml --check --diff` (in `deploy/ansible`) shows the
   difference without touching anything; `make cluster` puts the repo's version back.
 - **Access:** `~/.kube/setu-k3s.yaml` is the cluster-admin credential (mode 0600). Never commit or share it.
   On the server: `sudo k3s kubectl …`.
-- **Cost:** stop the instance when not in use (the disk still costs ~$3/month); terminate it when done, and check
-  EC2 → Volumes is empty. A monthly AWS budget alert is set.
+- **Cost:** terminate the instances when done, and check EC2 → Volumes is empty. A monthly AWS budget alert is set.
+- **Never "Stop" an instance in this AWS account:** its rules turn Stop into Terminate, so the disk goes too. Build new
+  servers instead ("New server" under GitOps): Git and the two key backups are enough; test orders and monitoring
+  history are lost.
+
+### CPU credits: slow pods, probes timing out, k3s restarting
+
+t2/t3 servers may use only 20 % of their CPUs all the time (t2.medium, t3.medium). Using less earns *credits*, using more
+spends them; at zero credits AWS holds the server at 20 %. On 2026-12-25 a staging rollout with both environments running
+used them up: probes timed out, pods and k3s restarted in a loop, staging and prod answered 503 for about half an hour.
+
+- **Recognise it:** `vmstat 1 5` on the server, last columns. `st` (steal: CPU time AWS held back) was 80 %; it should be
+  close to 0. Memory was fine and nothing was OOM-killed, so check `st` **before** looking for a bug in the app.
+- **Fix:** stop causing work and wait: no syncs, no restarts. The cluster recovers by itself once it needs less than 20 %.
+- **Avoid:** one rollout at a time, about 30 minutes apart; prod off while building. Setting the credit specification
+  to Unlimited didn't help in this account, and types without credits (m5, m7i-flex) aren't allowed in it.
+
+---
+
+## GitOps (Argo CD) — Phase 15
+
+**On k3s, deploys happen through Git, not `make app`.** Argo CD in the cluster reads
+[setu-gitops](https://github.com/JunayedKader/setu-gitops) and makes the cluster match it. The Phase 14 `make data` /
+`make app` targets still work, but Argo CD's self-heal undoes anything they change that Git doesn't say: use them
+only on a cluster without Argo CD. Laptop setup (WSL, `~/.bashrc`): `export SETU_SSH_KEY=~/.ssh/<key>`; per server:
+`export SETU_NODE_IP=<public IPv4>`.
+
+### Deploy
+
+- **Staging:** merge a PR to Setu's `main`. CI builds and scans the image, `publish` pushes it, and the job `gitops`
+  commits the new SHA (chart + image) to `setu-gitops`. Argo CD deploys it within ~3 min: SealedSecrets → migration
+  (Sync hook, must succeed) → web/worker/beat → smoke test (PostSync). Nothing to run by hand.
+- **Prod:** in `setu-gitops`, **Actions → Promote staging to prod → Run workflow**. It opens a PR copying staging's
+  SHA into `apps/setu-prod.yaml` + `apps/setu-data-prod.yaml`. Check that `setu-staging`'s last sync **Succeeded**
+  (smoke test included), then merge. Argo CD deploys prod.
+- **Watch it:** `make argocd-ui` → http://localhost:8080 (user `admin`), or on the server
+  `kubectl -n argocd get applications` and `kubectl -n <env> logs job/setu-smoke-test`.
+- **A smoke test failure** marks the sync Failed (Argo CD UI, red). Nothing is rolled back automatically: decide,
+  then roll back (below) or fix forward.
+
+### Roll back
+
+```bash
+# in setu-gitops: revert the commit that deployed the bad version (CI's "deploy(staging): …" or the prod PR's merge)
+git revert <sha> && git push
+```
+
+- If the failed sync is still **retrying** the bad commit, it keeps that revision: terminate it (UI: Terminate, or
+  `kubectl -n argocd exec argocd-application-controller-0 -- argocd app terminate-op argocd/<app> --core` on the
+  server) so the revert deploys.
+- **Migrations are not undone** by a revert (same rule as Compose above): safe when the bad release only expanded
+  the schema; otherwise restore a backup.
+- CI never moves staging backwards on its own; after a revert, the next merge to `main` moves it forward again.
+
+### Change a secret
+
+Edit `deploy/helm/secrets/<env>.yaml` (gitignored), then `make seal ENV=<env>` (needs the `setu-gitops` clone next to
+this repo and kubeseal 0.41.2), commit + push `setu-gitops`. The controller updates the Secret, but **running pods keep
+the old values**: `kubectl -n <env> rollout restart deploy/setu-web deploy/setu-worker deploy/setu-beat` (and
+`statefulset/setu-seaweedfs` for the S3 keys).
+
+### New server (rebuild from Git)
+
+```bash
+make cluster && make cluster-check          # k3s, hardening, gateway; changed=0 on the second run
+make sealing-key-restore                    # BEFORE argocd: the Sealed Secrets key (deploy/helm/secrets/sealing-key.yaml)
+# the local CA, also BEFORE argocd (so the browser's trusted CA stays the same):
+ssh -i $SETU_SSH_KEY ubuntu@$SETU_NODE_IP 'export KUBECONFIG=~/.kube/config; kubectl create namespace cert-manager' \
+  && ssh -i $SETU_SSH_KEY ubuntu@$SETU_NODE_IP 'export KUBECONFIG=~/.kube/config; kubectl apply -f -' \
+     < deploy/helm/secrets/local-ca.yaml
+# in setu-gitops: the new IP (dashes) in apps/setu-staging.yaml, apps/setu-prod.yaml (host) and
+# platform/cert-manager/gateway-certificate.yaml (dnsNames); commit + push
+make argocd                                 # Argo CD + root app; everything else comes from Git
+```
+
+- Check from outside: `https://staging-<ip-dashed>.sslip.io` (the AWS security group must allow 80/443).
+- Without the key backups: a new sealing key → re-run `make sealing-cert` and `make seal` for every environment; a
+  new CA → import the new one into Windows.
+- Watch Postgres's first start (`kubectl -n <env> logs setu-db-1 -c postgres`): once it hung "in recovery mode"
+  and the app user had no password (Open issues in PLAN.md). Fix: delete the pod; then set the password from
+  `setu-db-app` (`ALTER ROLE setu PASSWORD …`, piped into `psql`, never printed).
+
+### Backups of the cluster's keys
+
+`make sealing-key-backup` (Sealed Secrets) and the CA (`kubectl -n cert-manager get secret setu-local-ca -o yaml`
+without `uid`/`resourceVersion`/`creationTimestamp`, into `deploy/helm/secrets/local-ca.yaml`). Both files are
+gitignored and must never be printed or shared. Re-take them only if the keys change (renewal is off).
 
 ---
 

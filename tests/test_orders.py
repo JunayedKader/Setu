@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 from django.conf import settings
 from django.utils import timezone
+from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from apps.inventory.models import StockReservation
 from apps.orders import services, tasks
@@ -62,6 +63,29 @@ class TestPlaceOrder:
         assert StockReservation.objects.get(order=order).quantity == 2
         variant.refresh_from_db()
         assert variant.stock == 3
+
+    def test_logs_the_order_number_after_commit(
+        self,
+        caplog: pytest.LogCaptureFixture,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    ) -> None:
+        variant = f.VariantFactory.create()
+
+        with (
+            caplog.at_level("INFO", logger="apps.orders.services"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            order = _place([(variant.pk, 1)])
+            # Not yet: a rollback from here on must not leave a line about a lost order.
+            assert "order placed" not in caplog.messages
+
+        (record,) = [r for r in caplog.records if r.getMessage() == "order placed"]
+        assert vars(record)["order_number"] == order.number
+        assert vars(record)["payment_method"] == "online"
+        # The log says which order, never whose.
+        logged = str(vars(record))
+        assert CONTACT.email not in logged
+        assert CONTACT.phone not in logged
 
     def test_snapshot_survives_catalog_changes(self) -> None:
         variant = f.VariantFactory.create(price_paisa=125_000, product__name="Phone")

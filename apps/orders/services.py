@@ -314,6 +314,11 @@ def place_order(
     except inventory_services.InsufficientStock as exc:
         raise LinesUnavailable(exc.variant_ids) from exc
     _email(order, "order_placed", from_status="")
+    # The link between an order and its request: the line carries the request and trace IDs, so
+    # searching the logs for an order number leads to its trace. After commit, so an order that
+    # was rolled back is never reported. No customer data in logs.
+    placed = {"order_number": order.number, "payment_method": order.payment_method}
+    transaction.on_commit(lambda: logger.info("order placed", extra=placed))
     return order
 
 
