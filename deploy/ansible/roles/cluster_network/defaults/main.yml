@@ -1,0 +1,22 @@
+# Settings for the cluster_network role.
+
+# The PRIVATE addresses of the other nodes. EC2 servers in one network talk over private IPs: free, and the traffic
+# never leaves AWS. Read from the facts Ansible gathers at the start of the play, so nobody types them in.
+# Step by step: all nodes, minus this one -> their facts -> only those that were contacted -> their IP.
+# With one server the list is empty and no rule is added.
+cluster_network_peers: >-
+  {{ groups['k3s_servers'] | union(groups['k3s_agents']) | difference([inventory_hostname])
+     | map('extract', hostvars) | map(attribute='ansible_facts')
+     | selectattr('default_ipv4', 'defined') | map(attribute='default_ipv4.address') | list }}
+
+# What a node may ask of another node. (The API, 6443, is opened by the k3s role.)
+cluster_network_node_ports:
+  # Pod-to-pod traffic between nodes. Flannel, k3s's network plugin, wraps each pod's packet in a UDP packet to the
+  # other node (VXLAN), like a letter inside an envelope. Must NEVER be open to the internet: anyone who can send
+  # such envelopes can talk to pods directly.
+  - {port: "8472", proto: udp, comment: k3s flannel vxlan}
+  # The kubelet (the agent on each node): `kubectl logs/exec`, metrics-server (and so the HPA) and Prometheus.
+  - {port: "10250", proto: tcp, comment: k3s kubelet}
+  # node-exporter: the machine's own CPU, memory and disk numbers. It listens on the node's address, not a pod's, so
+  # Prometheus on the monitoring node needs this to reach the other node.
+  - {port: "9100", proto: tcp, comment: node-exporter}

@@ -1,0 +1,18 @@
+# Settings every server in the inventory shares. Ansible loads this file by its name: group_vars/<group>.yml, and every
+# host is in the built-in group `all`.
+#
+# These were defaults of the k3s role while there was one server. With a second node (Phase 16) two roles need them,
+# and a copy in each could drift apart, for example the two nodes running different k3s versions.
+
+# Pinned k3s release (https://github.com/k3s-io/k3s/releases). An upgrade is: change this line, re-run the
+# playbook. The version check in the roles then sees a mismatch and re-runs the installer. The server is upgraded
+# before the agent (play order in site.yml): Kubernetes allows a node to be older than the control plane, not newer.
+# The "+k3s1" suffix is k3s's own build number on top of the upstream Kubernetes version (1.37.2).
+k3s_version: v1.37.2+k3s1
+
+# The cluster's two internal networks. These are k3s's defaults, written out because the firewall rules must match
+# them exactly.
+#   cluster CIDR: one IP per pod (each pod gets its own address from this range)
+#   service CIDR: one stable virtual IP per Service (the address other pods use to reach a group of pods)
+k3s_cluster_cidr: 10.42.0.0/16
+k3s_service_cidr: 10.43.0.0/16

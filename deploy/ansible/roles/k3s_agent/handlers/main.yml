@@ -1,0 +1,7 @@
+# Restart the agent only when its config changed, and not when the installer has just started it with the new config
+# (same reasoning as the k3s role's handler). Running pods keep running during the restart.
+- name: Restart k3s agent
+  ansible.builtin.service:
+    name: k3s-agent
+    state: restarted
+  when: k3s_version in k3s_agent_installed.stdout

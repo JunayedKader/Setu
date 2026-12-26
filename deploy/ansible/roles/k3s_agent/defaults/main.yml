@@ -1,0 +1,20 @@
+# Settings for the k3s_agent role (the second node, Phase 16).
+
+# The node's name inside Kubernetes (`kubectl get nodes`): its inventory name, like the server's.
+k3s_agent_node_name: "{{ inventory_hostname }}"
+
+# The server this node joins, by its inventory name. Its PRIVATE IP is used: the traffic stays inside AWS, and k3s
+# puts that IP in the API's certificate by itself.
+k3s_agent_server_host: "{{ groups['k3s_servers'] | first }}"
+k3s_agent_server_ip: "{{ hostvars[k3s_agent_server_host].ansible_facts.default_ipv4.address }}"
+
+# Label = a tag on the node. A pod can ask for it (nodeSelector: "run me on a node with this label").
+k3s_agent_node_labels:
+  - setu.io/role=monitoring
+
+# Taint = a "keep out" sign on the node. NoSchedule: no pod is placed here unless its spec says it tolerates this taint.
+# Label and taint do different jobs: the label ATTRACTS the monitoring pods, the taint KEEPS OUT all others. We need both.
+# Keeping others out matters for Traefik: the shop's hostname points at the first server, and Traefik only answers on
+# the node it runs on (externalTrafficPolicy Local), so it must not move here.
+k3s_agent_node_taints:
+  - setu.io/dedicated=monitoring:NoSchedule
