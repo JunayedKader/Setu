@@ -2,7 +2,10 @@
 #
 # How app-of-apps works: this root Application watches the folder apps/ in setu-gitops. Every file in apps/ is
 # itself an Application (cert-manager, Sealed Secrets, CNPG, Setu staging, ...). Add a file there and Argo CD
-# installs that app; delete it and the app goes away. The root is the only Application not stored in setu-gitops.
+# installs that app. DELETING a file only removes the Application object: Argo CD stops managing that app, but its
+# pods and data keep running, because our Applications don't have the `resources-finalizer` (the note that tells Argo
+# CD to clean up first). Safe for databases; to really remove an app, delete its resources yourself afterwards.
+# The root is the only Application not stored in setu-gitops.
 #
 # Why a separate file, applied AFTER `helm install`, and not inside the Argo CD chart (`extraObjects`)? On a brand-
 # new cluster Helm checks every object before installing anything, but the type "Application" only exists once Argo
@@ -28,5 +31,5 @@ spec:
     namespace: argocd # the child Application objects live next to Argo CD
   syncPolicy:
     automated:
-      prune: true # a file deleted from apps/ removes that Application
+      prune: true # a file deleted from apps/ removes that Application object (not what it installed, see above)
       selfHeal: true # an Application edited by hand in the cluster is put back to what Git says
