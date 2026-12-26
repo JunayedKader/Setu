@@ -44,32 +44,38 @@ OTEL_RESOURCE_ATTRIBUTES: {{ printf "deployment.environment=%s" .Values.environm
 {{- end }}
 
 {{/*
-Where every app container gets its settings: the ConfigMap and Secret of this chart, plus two Secrets of the
-setu-data release (read by name, so the values exist in one place only).
+Where every app container gets its settings, in two parts:
+  setu.appEnvFrom  whole objects: every key of this chart's ConfigMap and Secret becomes a variable
+  setu.appEnv      single variables from two Secrets of the setu-data release (read by name, so the values exist
+                   in one place only)
+Both render only the LIST ITEMS; the template that uses them writes the `envFrom:` and `env:` keys itself and can add
+its own items. Until Phase 16 one helper rendered the keys too, and web/worker/beat had their own `env:` above it:
+two `env:` keys in one container. YAML keeps only the last one, so OTEL_SERVICE_NAME was dropped without any error.
 */}}
+{{- define "setu.appEnvFrom" -}}
+- configMapRef:
+    name: setu-config
+- secretRef:
+    name: setu-secrets
+{{- end }}
+
 {{- define "setu.appEnv" -}}
-envFrom:
-  - configMapRef:
-      name: setu-config
-  - secretRef:
-      name: setu-secrets
-env:
-  # Made by CloudNativePG: postgresql://setu:<random>@setu-db-rw.<namespace>:5432/setu (decision D3).
-  - name: DATABASE_URL
-    valueFrom:
-      secretKeyRef:
-        name: setu-db-app
-        key: uri
-  - name: S3_ACCESS_KEY
-    valueFrom:
-      secretKeyRef:
-        name: setu-s3
-        key: S3_ACCESS_KEY
-  - name: S3_SECRET_KEY
-    valueFrom:
-      secretKeyRef:
-        name: setu-s3
-        key: S3_SECRET_KEY
+# Made by CloudNativePG: postgresql://setu:<random>@setu-db-rw.<namespace>:5432/setu (decision D3).
+- name: DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+      name: setu-db-app
+      key: uri
+- name: S3_ACCESS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: setu-s3
+      key: S3_ACCESS_KEY
+- name: S3_SECRET_KEY
+  valueFrom:
+    secretKeyRef:
+      name: setu-s3
+      key: S3_SECRET_KEY
 {{- end }}
 
 {{/* Container hardening (the same flags Phase 12 tested with docker run). */}}

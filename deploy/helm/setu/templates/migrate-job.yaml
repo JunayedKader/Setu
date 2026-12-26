@@ -46,7 +46,10 @@ spec:
           image: {{ include "setu.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["python", "manage.py", "migrate", "--noinput"]
-          {{- include "setu.appEnv" . | nindent 10 }}
+          envFrom:
+            {{- include "setu.appEnvFrom" . | nindent 12 }}
+          env:
+            {{- include "setu.appEnv" . | nindent 12 }}
           securityContext:
             {{- include "setu.containerSecurity" . | nindent 12 }}
           resources:

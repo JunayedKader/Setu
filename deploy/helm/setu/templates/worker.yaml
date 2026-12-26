@@ -47,10 +47,12 @@ spec:
             - worker
             - --loglevel=info
             - --concurrency={{ .Values.worker.concurrency }}
+          envFrom:
+            {{- include "setu.appEnvFrom" . | nindent 12 }}
           env:
             - name: OTEL_SERVICE_NAME
               value: setu-worker
-          {{- include "setu.appEnv" . | nindent 10 }}
+            {{- include "setu.appEnv" . | nindent 12 }}
           # No HTTP to probe. `celery inspect ping` asks THIS worker, through Redis, "are you alive?" (the same
           # check as Compose). It starts a Python process each time, so: rarely (every 60 s) and generous
           # timeouts. Liveness only: there's no traffic to withhold, so no readiness probe.
