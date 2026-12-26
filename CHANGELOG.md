@@ -5,6 +5,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 
 ## [Unreleased]
 
+### Phase 16 — Observability + autoscaling
+
+#### Added
+- **Second k3s node for monitoring** (optional, `SETU_NODE2_IP`): Ansible roles `k3s_agent` (joins the server; label
+  `setu.io/role=monitoring`, taint `setu.io/dedicated=monitoring:NoSchedule`) and `cluster_network` (firewall rules
+  between the nodes, only from their private IPs). Not run on real servers yet.
+- **"order placed" log line** with the order number and payment method, written after commit and carrying the request
+  and trace IDs. No customer data.
+- Runbook: CPU credits (how to recognise, fix and avoid the 2026-12-25 outage), the two-node cluster, and why an
+  instance must never be stopped in this AWS account.
+
+#### Changed
+- **Web pods accept their own IP as `Host`**, so Prometheus can scrape `/metrics` on each pod (it can't set `Host`).
+- **Latency histogram** has a bucket at 0.3 s, SPEC §4's p95 target, and none above 30 s.
+- `make cluster-check` requires *every* server's recap line to be clean; with two servers one clean line used to be
+  enough.
+- `k3s_version` and the pod/service networks moved to `inventory/group_vars/all.yml`, shared by both nodes.
+
+#### Fixed
+- **Helm chart:** web, worker and beat rendered two `env:` blocks per container, so the first (`OTEL_SERVICE_NAME`) was
+  dropped silently.
+- Comment in `argocd-root.yaml`: deleting a file from `apps/` doesn't delete what the app installed.
+
 ### Phase 15 — GitOps (Argo CD) + secrets
 
 #### Added

@@ -1,8 +1,8 @@
 # k3s role: install a pinned k3s as a single server node, behind ufw, and wait until it's Ready.
 
-# --- Firewall holes k3s needs -----------------------------------------------------------------------------------
-# Done first, so k3s starts with its traffic already allowed. (Ubuntu's ufw blocks pod-to-pod and pod-to-API
-# traffic otherwise: CoreDNS and metrics-server crash-loop. The k3s docs list exactly these rules.)
+# --- Firewall ---------------------------------------------------------------------------------------------------
+# Only the API here. Traffic between pods, Services and nodes is opened by the cluster_network role, which runs
+# earlier and is the same for every node.
 
 - name: Allow the Kubernetes API (kubectl from the laptop)
   community.general.ufw:
@@ -12,15 +12,6 @@
     comment: k3s api
   # Open to any source here: the AWS security group already limits 6443 to the owner's IP. ufw is the
   # second layer for everything else (any port not listed stays closed even if the security group is opened).
-
-- name: Allow traffic from pods and services inside the cluster
-  community.general.ufw:
-    rule: allow
-    from_ip: "{{ item }}"
-    comment: k3s internal
-  loop:
-    - "{{ k3s_cluster_cidr }}"
-    - "{{ k3s_service_cidr }}"
 
 # --- Configuration ----------------------------------------------------------------------------------------------
 

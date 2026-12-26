@@ -57,10 +57,26 @@ spec:
           image: {{ include "setu.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           # No `command`: the image's CMD is `gunicorn config.wsgi:application`.
+          envFrom:
+            {{- include "setu.appEnvFrom" . | nindent 12 }}
           env:
             - name: OTEL_SERVICE_NAME
               value: setu-web
-          {{- include "setu.appEnv" . | nindent 10 }}
+            # Hosts Django answers to: the shop's hostname AND this pod's own IP. Prometheus (Phase 16) scrapes each pod
+            # directly at http://<pod IP>:8000/metrics, so the Host header is that IP, and Django answers 400 to hosts it
+            # doesn't know. The probes below can send the real hostname instead; Prometheus has no setting for Host.
+            # POD_IP comes from Kubernetes (the "downward API": facts about the pod itself). $(POD_IP) is replaced by
+            # Kubernetes, not a shell, and only works because POD_IP is defined ABOVE it. `env` wins over the same
+            # name in `envFrom`, so this replaces the ConfigMap's value for web only.
+            # Not a hole for visitors: the gateway only routes the real hostname to this app.
+            # (Alternative not taken: ALLOWED_HOSTS "*", which switches the check off for everyone.)
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: DJANGO_ALLOWED_HOSTS
+              value: {{ printf "%s,$(POD_IP)" .Values.host | quote }}
+            {{- include "setu.appEnv" . | nindent 12 }}
           ports:
             - name: http
               containerPort: 8000

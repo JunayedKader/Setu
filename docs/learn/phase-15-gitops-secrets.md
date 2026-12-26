@@ -159,6 +159,9 @@ already changed the database, so going back is a person's decision.
 | A check script printed a (base64) secret | never print `.data` of a Secret; list key NAMES only; rotate what leaked |
 | Sealed Secrets chart moved (`bitnami-labs` → `bitnami.github.io`) | pinned versions still depend on the address staying alive |
 | Security group lost 80/443 | the cluster can be perfect and still unreachable; check from outside |
+| Staging's rollout took staging AND prod down (503 for ~30 min), k3s restarted 6 times | the t3.medium was out of **CPU credits**: AWS held it at 20 % CPU (`vmstat`: steal 80 %). Every probe timed out, and each restart cost more CPU: a loop. Look at the machine before the app; one rollout at a time |
+| The log of the "new" smoke test was the old one | a Job keeps its name between runs: check its creation time before trusting its log |
+| We wrote "delete a file from `apps/` and the app goes away" | wrong without the `resources-finalizer`: only the Application object goes, its pods and data keep running, unmanaged |
 
 ## The 30-second explanation
 
