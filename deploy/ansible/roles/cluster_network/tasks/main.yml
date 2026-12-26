@@ -1,0 +1,30 @@
+# cluster_network role: the firewall rules for traffic INSIDE the cluster, the same on every node (Phase 16).
+#
+# Runs before k3s is installed, so k3s starts with its traffic already allowed. (Ubuntu's ufw blocks pod-to-pod and
+# pod-to-API traffic otherwise: CoreDNS and metrics-server crash-loop. The k3s docs list these rules.)
+#
+# The AWS security group is the other layer: it must allow traffic between the two servers too (an inbound rule "All
+# traffic" whose source is the security group itself, runbook "The k3s cluster").
+
+- name: Allow traffic from pods and services inside the cluster
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ item }}"
+    comment: k3s internal
+  loop:
+    - "{{ k3s_cluster_cidr }}"
+    - "{{ k3s_service_cidr }}"
+
+# One rule per (other node, port) pair, only from that node's private IP.
+# (Alternative not taken: allow everything from the other node. Shorter, but a break-in on one node would then
+# reach every port of the other.)
+- name: Allow the other nodes to reach this node
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ item.0 }}"
+    port: "{{ item.1.port }}"
+    proto: "{{ item.1.proto }}"
+    comment: "{{ item.1.comment }}"
+  loop: "{{ cluster_network_peers | product(cluster_network_node_ports) | list }}"
+  loop_control:
+    label: "{{ item.0 }} -> {{ item.1.port }}/{{ item.1.proto }}"

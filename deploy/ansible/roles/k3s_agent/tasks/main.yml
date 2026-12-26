@@ -1,0 +1,84 @@
+# k3s_agent role: join this machine to the cluster as a second node (Phase 16).
+#
+# Server and agent are the same k3s binary in two modes. The SERVER runs the control plane (API, scheduler, database)
+# and also pods. An AGENT runs only pods: it has a kubelet that asks the server "what should I run?".
+# (Alternative not taken: a second server for high availability. That needs three of them to survive losing one.)
+
+# --- The join token ---------------------------------------------------------------------------------------------
+# k3s wrote it on the server when it was installed. `delegate_to`: run this one task on the server, not on this node.
+- name: Read the join token on the server
+  ansible.builtin.slurp:
+    src: /var/lib/rancher/k3s/server/node-token
+  delegate_to: "{{ k3s_agent_server_host }}"
+  register: k3s_agent_token_file
+  no_log: true # whoever has the token can add a machine to the cluster
+
+# --- Configuration (before installing: the installer starts the agent right away) -------------------------------
+- name: Create the k3s config folder
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the k3s agent config file
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: /etc/rancher/k3s/config.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    k3s_agent_token: "{{ k3s_agent_token_file.content | b64decode | trim }}"
+  no_log: true # `--diff` would print the token
+  notify: Restart k3s agent
+
+# --- Install (only when missing or a different version): the same steps as the k3s role --------------------------
+- name: Check which k3s version is installed
+  ansible.builtin.command: /usr/local/bin/k3s --version
+  register: k3s_agent_installed
+  changed_when: false
+  failed_when: false # not installed yet = empty output, not an error
+  check_mode: false # read-only, so a dry run may run it too
+
+- name: Download the k3s installer for the pinned release
+  ansible.builtin.get_url:
+    url: "https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s_version | urlencode }}/install.sh"
+    dest: /usr/local/bin/k3s-install.sh
+    owner: root
+    group: root
+    mode: "0700"
+  when: k3s_version not in k3s_agent_installed.stdout
+
+# INSTALL_K3S_EXEC=agent makes the service `k3s-agent` instead of `k3s`. The usual K3S_URL and K3S_TOKEN variables
+# aren't needed: both values are in the config file, so the token never appears in a command or a systemd unit.
+- name: Install k3s as an agent (first install or version change)
+  ansible.builtin.command: /usr/local/bin/k3s-install.sh
+  environment:
+    INSTALL_K3S_VERSION: "{{ k3s_version }}"
+    INSTALL_K3S_EXEC: agent
+  when: k3s_version not in k3s_agent_installed.stdout
+  changed_when: true # it only runs when something is about to change
+
+- name: Start the k3s agent now and on every boot
+  ansible.builtin.service:
+    name: k3s-agent
+    state: started
+    enabled: true
+  when: not (ansible_check_mode and k3s_version not in k3s_agent_installed.stdout)
+
+# --- Wait until the cluster accepts the node --------------------------------------------------------------------
+# Asked on the server: an agent has no admin access to the cluster.
+- name: Wait for this node to be Ready
+  ansible.builtin.command: >-
+    /usr/local/bin/k3s kubectl get node {{ k3s_agent_node_name }}
+    -o 'jsonpath={.status.conditions[?(@.type=="Ready")].status}'
+  delegate_to: "{{ k3s_agent_server_host }}"
+  register: k3s_agent_ready
+  until: k3s_agent_ready.stdout == "True"
+  retries: 30
+  delay: 5
+  changed_when: false
+  check_mode: false
+  when: not (ansible_check_mode and k3s_version not in k3s_agent_installed.stdout)

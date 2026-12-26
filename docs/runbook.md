@@ -83,36 +83,63 @@ make scan                            # HIGH/CRITICAL report, then fail on a fixa
 
 ## The k3s cluster (Phase 13)
 
-One Ubuntu server on AWS EC2 (us-east-1, t3.medium, security group `setu-k3s-sg`: 22 and 6443 from the owner's IP)
-runs a single-node k3s cluster. Ansible (`deploy/ansible/`) builds it; everything below runs in WSL from the WSL
-copy of the repo (`~/setu`; Ansible ignores `ansible.cfg` under `/mnt/d`).
+One or two Ubuntu servers on AWS EC2 (us-east-1, 2 CPUs and 4 GiB each, security group `setu-k3s-sg`) run a k3s
+cluster. Ansible (`deploy/ansible/`) builds it; everything below runs in WSL from the WSL copy of the repo (`~/setu`;
+Ansible ignores `ansible.cfg` under `/mnt/d`).
+
+| Node | Runs | Needed |
+|---|---|---|
+| `setu-k3s` (server) | control plane, Traefik, Argo CD, the shop | always |
+| `setu-monitoring` (agent, Phase 16) | only pods that tolerate its taint: monitoring | optional |
 
 ```bash
 export SETU_NODE_IP=<public IPv4 from the EC2 console>
-make cluster                          # build a fresh server, or repair drift on an existing one
+export SETU_NODE2_IP=<public IPv4 of the second server>   # leave unset for a single-node cluster
+make cluster                          # build fresh servers, or repair drift on existing ones
 make cluster-check                    # re-run; fails unless the run changed nothing
 export KUBECONFIG=~/.kube/setu-k3s.yaml
 kubectl get nodes; kubectl get pods -A
 ```
 
-- **New server:** launch Ubuntu Server LTS (24.04 and 26.04 both tested), t3.medium, key pair `setu-ec2`, security
-  group `setu-k3s-sg`, 30 GiB gp3, credit specification **Standard**; then the commands above. About 2.5 minutes.
-  The first connection trusts the new SSH fingerprint (`accept-new`); a *changed* fingerprint is refused.
-- **After a stop/start** the public IP is new: set `SETU_NODE_IP` and run `make cluster`. It rewrites `tls-san`
+- **New server:** launch Ubuntu Server LTS 24.04 with your key pair, security group `setu-k3s-sg` and 30 GiB; then the
+  commands above (2.5 to 10 minutes). The first connection trusts the new SSH fingerprint (`accept-new`); a *changed*
+  fingerprint is refused. For the type, see "CPU credits" below.
+- **Security group `setu-k3s-sg`:** 22, 6443, 80 and 443 from the owner's IP. With two servers also **All traffic**
+  from **`setu-k3s-sg` itself** (the group as its own source): the servers may talk to each other, nobody else gains
+  access. On top of that ufw opens only the ports in `roles/cluster_network/defaults/main.yml`, only to the other
+  node's private IP.
+- **The second node doesn't join** (`make cluster` stops at "Wait for this node to be Ready"): on that server
+  `sudo journalctl -u k3s-agent -n 50`. A timeout to `https://172.31.x.x:6443` means the security-group rule above is
+  missing.
+- **If a server's public IP changed:** set `SETU_NODE_IP` and run `make cluster`. It rewrites `tls-san`
   (k3s restarts with a new certificate) and the kubeconfig; nothing else changes.
 - **SSH hangs / kubectl times out:** the home IP probably changed. Security group → edit inbound rules → **My IP**
   on both rules.
 - **`Host key verification failed`:** the server's fingerprint differs from `~/.ssh/known_hosts`. Expected after
   terminating an instance and getting the same IP for a new one: `ssh-keygen -R <ip>`, then retry. Unexpected
   otherwise: stop and find out why.
-- **Upgrade k3s:** change `k3s_version` in `deploy/ansible/roles/k3s/defaults/main.yml` (one minor version at a
-  time), `make cluster`. Keep kubectl within one minor version.
+- **Upgrade k3s:** change `k3s_version` in `deploy/ansible/inventory/group_vars/all.yml` (one minor version at a
+  time), `make cluster`: the server first, then the agent. Keep kubectl within one minor version.
 - **Someone changed the server by hand:** `ansible-playbook site.yml --check --diff` (in `deploy/ansible`) shows the
   difference without touching anything; `make cluster` puts the repo's version back.
 - **Access:** `~/.kube/setu-k3s.yaml` is the cluster-admin credential (mode 0600). Never commit or share it.
   On the server: `sudo k3s kubectl …`.
-- **Cost:** stop the instance when not in use (the disk still costs ~$3/month); terminate it when done, and check
-  EC2 → Volumes is empty. A monthly AWS budget alert is set.
+- **Cost:** terminate the instances when done, and check EC2 → Volumes is empty. A monthly AWS budget alert is set.
+- **Never "Stop" an instance in this AWS account:** its rules turn Stop into Terminate, so the disk goes too. Build new
+  servers instead ("New server" under GitOps): Git and the two key backups are enough; test orders and monitoring
+  history are lost.
+
+### CPU credits: slow pods, probes timing out, k3s restarting
+
+t2/t3 servers may use only 20 % of their CPUs all the time (t2.medium, t3.medium). Using less earns *credits*, using more
+spends them; at zero credits AWS holds the server at 20 %. On 2026-12-25 a staging rollout with both environments running
+used them up: probes timed out, pods and k3s restarted in a loop, staging and prod answered 503 for about half an hour.
+
+- **Recognise it:** `vmstat 1 5` on the server, last columns. `st` (steal: CPU time AWS held back) was 80 %; it should be
+  close to 0. Memory was fine and nothing was OOM-killed, so check `st` **before** looking for a bug in the app.
+- **Fix:** stop causing work and wait: no syncs, no restarts. The cluster recovers by itself once it needs less than 20 %.
+- **Avoid:** one rollout at a time, about 30 minutes apart; prod off while building. Setting the credit specification
+  to Unlimited didn't help in this account, and types without credits (m5, m7i-flex) aren't allowed in it.
 
 ---
 
