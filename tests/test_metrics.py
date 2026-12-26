@@ -121,6 +121,19 @@ class TestRequestMetrics:
         assert "django_http_requests_latency_seconds_by_view_method_bucket" in body
         assert 'django_http_responses_total_by_status_total{status="404"}' in body
 
+    def test_latency_has_a_bucket_at_the_300_ms_target(self, client: Client) -> None:
+        # SPEC §4: p95 < 300 ms. Without a bound at 0.3, Prometheus could only guess around it.
+        client.get("/healthz")
+
+        body = _scrape(client)
+
+        buckets = [
+            line
+            for line in body.splitlines()
+            if line.startswith("django_http_requests_latency_seconds_by_view_method_bucket")
+        ]
+        assert any('le="0.3"' in line for line in buckets)
+
 
 class TestAccess:
     def test_refused_through_a_proxy(self, client: Client) -> None:

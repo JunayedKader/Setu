@@ -29,17 +29,28 @@
       "additionalProperties": {"type": "string"}
     },
     "secrets": {
+      "$comment": "The values are checked only when this chart makes the Secret (create: true, the default). With create: false the Secret comes from a SealedSecret (Phase 15) and the values stay empty.",
       "type": "object",
-      "required": ["djangoSecretKey", "fakePaymentWebhookSecret"],
       "properties": {
-        "djangoSecretKey": {
-          "$comment": "Django signs sessions, CSRF tokens and order links with it. 50+ characters, like Django's own generated keys.",
-          "type": "string",
-          "minLength": 50
-        },
-        "fakePaymentWebhookSecret": {"type": "string", "minLength": 20},
+        "create": {"type": "boolean"},
+        "djangoSecretKey": {"type": "string"},
+        "fakePaymentWebhookSecret": {"type": "string"},
         "sslcommerzStoreId": {"type": "string"},
         "sslcommerzStorePassword": {"type": "string"}
+      },
+      "if": {
+        "properties": {"create": {"const": false}},
+        "required": ["create"]
+      },
+      "else": {
+        "required": ["djangoSecretKey", "fakePaymentWebhookSecret"],
+        "properties": {
+          "djangoSecretKey": {
+            "$comment": "Django signs sessions, CSRF tokens and order links with it. 50+ characters, like Django's own generated keys.",
+            "minLength": 50
+          },
+          "fakePaymentWebhookSecret": {"minLength": 20}
+        }
       }
     },
     "web": {

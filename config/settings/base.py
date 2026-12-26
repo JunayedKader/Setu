@@ -252,3 +252,24 @@ CSRF_COOKIE_SAMESITE = "Lax"
 # --------------------------------------------------------------------------- metrics
 # The migrations gauges would query the database when the app starts; not needed.
 PROMETHEUS_EXPORT_MIGRATIONS = False
+# Upper bounds (seconds) of the request-latency histogram. Prometheus only knows how many requests
+# fell under each bound and estimates p95 in between, so the target needs a bound of its own: 0.3 is
+# SPEC §4's "p95 < 300 ms" (django-prometheus's defaults jump from 0.25 to 0.5). Nothing above 30:
+# Gunicorn kills a request at 30 s. Every bound is one more time series per view and pod.
+PROMETHEUS_LATENCY_BUCKETS = (
+    0.01,
+    0.025,
+    0.05,
+    0.075,
+    0.1,
+    0.2,
+    0.3,
+    0.5,
+    0.75,
+    1.0,
+    2.5,
+    5.0,
+    10.0,
+    30.0,
+    float("inf"),
+)

@@ -339,6 +339,82 @@ jobs:
           echo "### Pushed \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
+  # gitops (Phase 15): deploy to staging = one commit in setu-gitops.
+  # After `publish` pushed this commit's image, point staging at it: the chart
+  # (targetRevision) and the image tag move together to the same commit SHA.
+  # Argo CD in the cluster sees the commit and deploys it; nobody runs kubectl.
+  # Prod is NOT touched here: it moves only by a reviewed PR in setu-gitops.
+  #
+  # Access: a DEPLOY KEY (secret GITOPS_DEPLOY_KEY) = an SSH key that can write
+  # to setu-gitops ONLY. (Alternative not taken: a personal access token, which
+  # reaches every repo of the account.)
+  # Never backwards: two quick merges can finish out of order. If staging
+  # already runs a NEWER commit (ours is its ancestor), this run does nothing.
+  # The SHA reaches the shell through `env`, never pasted into the script
+  # (the usual guard against script injection in workflows).
+  # ---------------------------------------------------------------------------
+  gitops:
+    needs: publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    # One staging update at a time, never cancelled half-way.
+    concurrency:
+      group: gitops-staging
+      cancel-in-progress: false
+    steps:
+      - name: Check out Setu (full history, for the never-backwards check)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          path: setu
+      - name: Check out setu-gitops with the deploy key
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/setu-gitops
+          ssh-key: ${{ secrets.GITOPS_DEPLOY_KEY }}
+          path: gitops
+      - name: Point staging at this commit (chart and image)
+        working-directory: gitops
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          current=$(grep -oE 'targetRevision: [0-9a-f]{40}' apps/setu-staging.yaml | head -1 | cut -d' ' -f2)
+          if [ "$current" = "$SHA" ]; then
+            echo "Staging already runs $SHA."; echo "SKIP=1" >> "$GITHUB_ENV"; exit 0
+          fi
+          if git -C ../setu merge-base --is-ancestor "$SHA" "$current" 2>/dev/null; then
+            echo "::warning::Staging already runs a newer commit ($current); not moving it back."
+            echo "SKIP=1" >> "$GITHUB_ENV"; exit 0
+          fi
+          sed -i -E "s/(targetRevision: )[0-9a-f]{40}/\1${SHA}/" apps/setu-staging.yaml apps/setu-data-staging.yaml
+          sed -i -E "s/^(            tag: )[0-9a-f]{40}/\1${SHA}/" apps/setu-staging.yaml
+          # Exactly what we expect changed, nothing else: chart + image in the app, chart in the data app.
+          test "$(grep -c "$SHA" apps/setu-staging.yaml)" -eq 2
+          test "$(grep -c "$SHA" apps/setu-data-staging.yaml)" -eq 1
+          git diff --stat
+      - name: Commit and push to setu-gitops (retry if it moved meanwhile)
+        if: env.SKIP != '1'
+        working-directory: gitops
+        env:
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "deploy(staging): setu ${SHA::7}" -m "Image and chart from Setu commit ${SHA}. CI run: ${RUN_URL}"
+          for attempt in 1 2 3; do
+            git push origin HEAD:main && break
+            [ "$attempt" = 3 ] && exit 1
+            git pull --rebase origin main
+          done
+          echo "### Staging → \`${SHA::7}\` (Argo CD deploys it within ~3 min)" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
   # pip-audit (Phase 11): fail if any locked Python dependency, dev tools
   # included, has a known vulnerability (PyPI advisory database / OSV).
   # Runs in parallel with lint: it needs only uv.lock, not the code.
@@ -350,6 +426,11 @@ jobs:
   #   --strict: a package it can't check is a failure, not a skip
   # A finding with no fix yet can be ignored with --ignore-vuln <ID>, but only
   # with the owner's approval and a comment saying why.
+  # Ignored now (owner approved 2026-12-25):
+  #   CVE-2026-137940 (Pillow <= 13.0.0): dividing pixels with ImageMath can crash
+  #     the process. No fixed release exists yet. Setu never uses ImageMath, and
+  #     uploads must be JPEG, PNG or WebP (the known attack needs a TIFF).
+  #     Remove the flag here and in the Makefile once Pillow ships a fix.
   # Alternative not taken: Dependabot alerts only (they report, they don't
   # block a merge). Dependabot comes in Phase 12 to open the update PRs.
   # ---------------------------------------------------------------------------
@@ -365,7 +446,7 @@ jobs:
       - name: Export locked dependencies
         run: uv export --frozen --all-groups --no-emit-project --format requirements-txt -o requirements-audit.txt
       - name: pip-audit
-        run: uvx pip-audit@2.10.1 --strict --disable-pip --require-hashes -r requirements-audit.txt --progress-spinner off
+        run: uvx pip-audit@2.10.1 --strict --disable-pip --require-hashes -r requirements-audit.txt --progress-spinner off --ignore-vuln CVE-2026-137940
 
   # ---------------------------------------------------------------------------
   # gitleaks: scan the whole git history for committed secrets.
@@ -479,4 +560,23 @@ jobs:
             echo "values.schema.json accepted image.tag=latest: the schema check is broken"; exit 1
           fi
           grep -q "does not match pattern" /tmp/err
+          echo "Refused as expected: $(head -1 /tmp/err)"
+      # Phase 15: with Argo CD the Secrets come from SealedSecrets (setu-gitops), so the charts render with
+      # secrets.create=false and NO secrets file, and must then contain no Secret at all. With create left at
+      # true, empty secrets must still be refused (the schema checks them only in that case).
+      - name: Both charts — the Argo CD way (Secrets from SealedSecrets)
+        run: |
+          helm template setu-data deploy/helm/setu-data -n staging \
+            -f deploy/helm/setu-data/values-staging.yaml --set seaweedfs.s3.createSecret=false \
+            --set-file backup.script=deploy/docker/backup/backup.sh > /tmp/data.yaml
+          helm template setu deploy/helm/setu -n staging \
+            -f deploy/helm/setu/values-staging.yaml --set secrets.create=false \
+            --set host=staging-1-2-3-4.sslip.io > /tmp/app.yaml
+          if grep -q "^kind: Secret" /tmp/data.yaml /tmp/app.yaml; then
+            echo "A chart rendered a Secret although create=false"; exit 1
+          fi
+          if helm template setu deploy/helm/setu -f deploy/helm/setu/values-staging.yaml \
+               --set host=staging-1-2-3-4.sslip.io > /dev/null 2>/tmp/err; then
+            echo "Empty secrets were accepted with secrets.create=true"; exit 1
+          fi
           echo "Refused as expected: $(head -1 /tmp/err)"

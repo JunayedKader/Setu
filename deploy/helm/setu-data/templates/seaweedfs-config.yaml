@@ -6,7 +6,10 @@ A Secret, not a ConfigMap, because it holds the app's secret key. `required` sto
 message when the secrets file wasn't passed, instead of starting S3 with an empty key.
 The app chart reads the same two values from this Secret (keys S3_ACCESS_KEY / S3_SECRET_KEY), so they're set in
 one place only.
+Only with seaweedfs.s3.createSecret (the default). With Argo CD the Secret comes from a SealedSecret (Phase 15);
+`make seal` renders THIS template to build it.
 */ -}}
+{{- if .Values.seaweedfs.s3.createSecret }}
 {{- $access := required "seaweedfs.s3.accessKey is required (deploy/helm/secrets/<env>.yaml)" .Values.seaweedfs.s3.accessKey -}}
 {{- $secret := required "seaweedfs.s3.secretKey is required (deploy/helm/secrets/<env>.yaml)" .Values.seaweedfs.s3.secretKey -}}
 {{- $bucket := .Values.seaweedfs.bucket -}}
@@ -36,3 +39,4 @@ stringData:
         }
       ]
     }
+{{- end }}
