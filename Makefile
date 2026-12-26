@@ -148,8 +148,9 @@ scan: image ## Trivy: report HIGH/CRITICAL, then CI's gate (fail on a fixable CR
 	@echo "Trivy gate passed: no fixable CRITICAL vulnerabilities."
 
 # -----------------------------------------------------------------------------
-# Cluster (Phase 13): turn an Ubuntu server into a hardened single-node k3s
-# cluster with Ansible. Runs on the laptop (WSL), not in a container: Ansible
+# Cluster (Phase 13): turn an Ubuntu server into a hardened k3s cluster with
+# Ansible; with SETU_NODE2_IP set, a second server joins as the monitoring
+# node (Phase 16). Runs on the laptop (WSL), not in a container: Ansible
 # needs your SSH key and writes the kubeconfig to ~/.kube.
 # Needs: ansible-core (uv tool install ansible-core==2.22.1, same pin as
 #        ANSIBLE_CORE below) and
@@ -163,16 +164,21 @@ ANSIBLE_DIR  := deploy/ansible
 CLUSTER_LOG  := /tmp/setu-cluster-check.log
 ANSIBLE_LINT := ansible-lint==26.11.1
 ANSIBLE_CORE := ansible-core==2.22.1
+# No second server: leave its group out, or Ansible would try to connect to an empty address.
+CLUSTER_LIMIT := $(if $(strip $(SETU_NODE2_IP)),,--limit k3s_servers)
 
-cluster: ## Turn the server at SETU_NODE_IP into a hardened k3s node (safe to re-run)
+cluster: ## Turn SETU_NODE_IP (and SETU_NODE2_IP, optional) into a hardened k3s cluster (safe to re-run)
 	@test -n "$${SETU_NODE_IP:-}" || { echo "Set SETU_NODE_IP=<server public IP> first."; exit 1; }
 	cd $(ANSIBLE_DIR) && ansible-galaxy collection install -r requirements.yml
-	cd $(ANSIBLE_DIR) && ansible-playbook site.yml --private-key $(SSH_KEY)
+	cd $(ANSIBLE_DIR) && ansible-playbook site.yml --private-key $(SSH_KEY) $(CLUSTER_LIMIT)
 
 cluster-check: ## Re-run the playbook; fail unless it changes nothing (idempotency)
 	@test -n "$${SETU_NODE_IP:-}" || { echo "Set SETU_NODE_IP=<server public IP> first."; exit 1; }
-	cd $(ANSIBLE_DIR) && ansible-playbook site.yml --private-key $(SSH_KEY) | tee $(CLUSTER_LOG)
-	@grep -Eq 'changed=0 +unreachable=0 +failed=0' $(CLUSTER_LOG) \
+	cd $(ANSIBLE_DIR) && ansible-playbook site.yml --private-key $(SSH_KEY) $(CLUSTER_LIMIT) | tee $(CLUSTER_LOG)
+	@# One recap line per server, and EVERY one must be clean: count the lines, then the clean ones.
+	@total=$$(grep -Ec ' changed=[0-9]+ ' $(CLUSTER_LOG) || true); \
+	  clean=$$(grep -Ec 'changed=0 +unreachable=0 +failed=0' $(CLUSTER_LOG) || true); \
+	  test "$$total" -gt 0 && test "$$total" = "$$clean" \
 	  || { echo "NOT idempotent: the second run changed something (see PLAY RECAP above)."; exit 1; }
 	@echo "Idempotent: the second run changed nothing."
 

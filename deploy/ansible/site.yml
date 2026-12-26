@@ -1,14 +1,17 @@
-# The one playbook: turns a fresh Ubuntu server into a hardened single-node k3s cluster.
+# The one playbook: turns one or two fresh Ubuntu servers into a hardened k3s cluster.
 #
-#   cd ~/setu/deploy/ansible && ansible-playbook site.yml
+#   make cluster        (it adds the SSH key, and `--limit k3s_servers` when there is no second server)
 #
 # A playbook is a list of "plays". A play says WHICH hosts (from the inventory) get WHICH roles. A role is a folder
 # of tasks for one job (harden the OS, install k3s, ...), so each job can be read, tested and reused on its own.
 # Running it twice must change nothing the second time (idempotent): every task describes a final state
 # ("this file has this content"), not an action ("append this line").
 
-- name: Harden the server and install k3s
-  hosts: k3s_servers
+# The plays run in order, and each finishes on all its hosts before the next begins. That order matters: the agent can
+# only join a server that is already running.
+
+- name: Prepare every node
+  hosts: k3s_servers:k3s_agents
 
   # Run tasks with sudo. We log in as `ubuntu` (a normal user), and installing packages or editing /etc needs root.
   # (Alternative not taken: logging in as root directly. Root SSH login is exactly what the base role switches off.)
@@ -16,7 +19,19 @@
 
   roles:
     - base # OS hardening: SSH keys only, firewall, fail2ban, automatic security updates, timezone
-    - k3s # install a pinned k3s, open its firewall ports, wait until the node is Ready
+    - cluster_network # firewall rules for traffic between pods, Services and nodes (Phase 16)
+
+- name: Install the k3s server
+  hosts: k3s_servers
+  become: true
+  roles:
+    - k3s # install a pinned k3s, open the API port, wait until the node is Ready
     - gateway # web traffic in: ports 80/443, a TLS certificate, Traefik's shared Gateway (Phase 14)
     - cluster_tools # pinned Helm + a kubeconfig for the ubuntu user: cluster commands run ON the server (Phase 14)
     - kubeconfig # copy cluster access to the laptop: ~/.kube/setu-k3s.yaml
+
+- name: Join the monitoring node
+  hosts: k3s_agents
+  become: true
+  roles:
+    - k3s_agent # join the server as a second node, labelled and tainted for monitoring (Phase 16)
