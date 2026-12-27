@@ -572,6 +572,14 @@ jobs:
           helm template setu deploy/helm/setu -n staging \
             -f deploy/helm/setu/values-staging.yaml --set secrets.create=false \
             --set host=staging-1-2-3-4.sslip.io > /tmp/app.yaml
+          # Phase 16: the ServiceMonitor is off by default (a cluster without its type refuses the install) and one
+          # switch turns it on.
+          if grep -q "^kind: ServiceMonitor" /tmp/app.yaml; then
+            echo "ServiceMonitor rendered although monitoring.enabled is false"; exit 1
+          fi
+          helm template setu deploy/helm/setu -n staging \
+            -f deploy/helm/setu/values-staging.yaml --set secrets.create=false --set monitoring.enabled=true \
+            --set host=staging-1-2-3-4.sslip.io | grep -q "^kind: ServiceMonitor"
           if grep -q "^kind: Secret" /tmp/data.yaml /tmp/app.yaml; then
             echo "A chart rendered a Secret although create=false"; exit 1
           fi
