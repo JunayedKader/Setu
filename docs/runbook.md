@@ -213,12 +213,14 @@ Prometheus + Grafana (`setu-gitops/apps/monitoring.yaml`) run on the second serv
 
 ```bash
 make grafana-password     # user: admin
-make grafana-ui           # http://localhost:3000
+make grafana-ui           # http://localhost:3000  → Dashboards → "Setu shop"
 make prometheus-ui        # http://localhost:9090  → Status → Target health: every target should be UP
 ```
 
 - **No shop numbers:** in Target health look for `serviceMonitor/staging/setu-web`. Missing: `monitoring.enabled` is off in
   `apps/setu-staging.yaml`. There but DOWN: read the error next to it (400 = Django refused the pod's IP as `Host`).
+- **No numbers about tasks:** `kubectl -n staging logs deploy/setu-task-metrics`. It needs Redis, and the worker needs
+  the flag `--task-events` (both come with `monitoring.enabled`).
 - **New Grafana password:** `make seal-grafana`, commit `setu-gitops`, then on the server
   `kubectl -n monitoring rollout restart deploy/monitoring-grafana`.
 - **Upgrade:** `apps/monitoring.yaml` and `apps/prometheus-crds.yaml` together (same operator version in both charts).

@@ -47,6 +47,9 @@ spec:
             - worker
             - --loglevel=info
             - --concurrency={{ .Values.worker.concurrency }}
+            {{- if .Values.monitoring.enabled }}
+            - --task-events # announce every task through Redis, for the task-metrics pod (Phase 16)
+            {{- end }}
           envFrom:
             {{- include "setu.appEnvFrom" . | nindent 12 }}
           env:
