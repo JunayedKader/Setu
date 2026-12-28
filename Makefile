@@ -20,7 +20,8 @@ RUN     := $(COMPOSE) run --rm web
 .PHONY: help up down logs test lint fmt audit migrate seed erd shell \
         backup restore-test restore perf-up load-smoke load image scan \
         cluster cluster-check ansible-lint deploy-sync platform data app load-k8s backup-k8s restore-test-k8s \
-        argocd argocd-ui argocd-password sealing-cert seal sealing-key-backup sealing-key-restore
+        argocd argocd-ui argocd-password grafana-ui grafana-password prometheus-ui seal-grafana \
+        sealing-cert seal sealing-key-backup sealing-key-restore
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-13s %s\n", $$1, $$2}'
@@ -288,6 +289,40 @@ argocd-ui: ## Open the Argo CD UI on http://localhost:8080 through an SSH tunnel
 argocd-password: ## Print the first Argo CD admin password
 	@$(REMOTE_SSH) 'export KUBECONFIG=$$HOME/.kube/config; \
 	  kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d; echo'
+
+# -----------------------------------------------------------------------------
+# Monitoring (Phase 16): Grafana and Prometheus are reached like Argo CD's UI,
+# through an SSH tunnel. They have no public address: Prometheus has no login
+# at all, and both show a lot about the shop.
+# -----------------------------------------------------------------------------
+grafana-ui: ## Open Grafana on http://localhost:3000 through an SSH tunnel (Ctrl+C to stop)
+	@test -n "$${SETU_NODE_IP:-}" || { echo "Set SETU_NODE_IP=<server public IP> first."; exit 1; }
+	@echo "Grafana: http://localhost:3000  (user: admin; password: make grafana-password)"
+	ssh $(SSH_OPTS) -L 3000:localhost:3000 $(REMOTE) \
+	  'export KUBECONFIG=$$HOME/.kube/config; kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80'
+
+prometheus-ui: ## Open Prometheus on http://localhost:9090 through an SSH tunnel (Ctrl+C to stop)
+	@test -n "$${SETU_NODE_IP:-}" || { echo "Set SETU_NODE_IP=<server public IP> first."; exit 1; }
+	@echo "Prometheus: http://localhost:9090  (Status -> Target health: what it visits)"
+	ssh $(SSH_OPTS) -L 9090:localhost:9090 $(REMOTE) \
+	  'export KUBECONFIG=$$HOME/.kube/config; kubectl -n monitoring port-forward svc/prometheus-operated 9090:9090'
+
+grafana-password: ## Print Grafana's admin password (to YOUR terminal)
+	@$(REMOTE_SSH) 'export KUBECONFIG=$$HOME/.kube/config; \
+	  kubectl -n monitoring get secret grafana-admin -o jsonpath="{.data.admin-password}" | base64 -d; echo'
+
+# A random password, made here and locked at once: it is never printed or
+# written to disk unencrypted. Run it again for a new password, then commit
+# setu-gitops and restart Grafana (it reads the password only at its start).
+seal-grafana: ## Make a new random Grafana password and seal it into setu-gitops
+	@test -f $(SEALING_CERT) || { echo "Missing $(SEALING_CERT): run make sealing-cert first."; exit 1; }
+	@kubeseal --version | grep -q '$(KUBESEAL_VER)' || { echo "kubeseal $(KUBESEAL_VER) needed (same version as the controller)."; exit 1; }
+	@mkdir -p $(GITOPS_DIR)/platform/monitoring
+	@openssl rand -hex 24 | tr -d '\n' \
+	  | kubectl create secret generic grafana-admin --namespace monitoring --dry-run=client -o yaml \
+	      --from-literal=admin-user=admin --from-file=admin-password=/dev/stdin \
+	  | kubeseal --cert $(SEALING_CERT) --format yaml > $(GITOPS_DIR)/platform/monitoring/grafana-admin.yaml
+	@echo "Sealed into $(GITOPS_DIR)/platform/monitoring/grafana-admin.yaml: review and commit it in setu-gitops."
 
 # -----------------------------------------------------------------------------
 # Sealed Secrets (Phase 15): secrets go into the PUBLIC setu-gitops repo only

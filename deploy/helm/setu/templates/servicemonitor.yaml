@@ -1,0 +1,27 @@
+{{- /*
+ServiceMonitor (Phase 16): "Prometheus, please visit my web pods." The Prometheus operator reads this object and adds
+the pods to Prometheus's list of targets by itself; nobody edits Prometheus's configuration.
+
+It names the Service only to FIND the pods. Prometheus then visits every pod behind it directly, on the pod's own IP:
+through the Service it would reach a random pod each time and mix up their counters.
+
+Off by default: ServiceMonitor is a custom type. A cluster without the Prometheus operator's types refuses the whole
+install.
+*/ -}}
+{{- if .Values.monitoring.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: setu-web
+  labels:
+    {{- include "setu.labels" (dict "root" $ "component" "web") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "setu.selector" (dict "root" $ "component" "web") | nindent 6 }}
+  endpoints:
+    - port: http # the Service port's NAME, not its number
+      path: /metrics
+      interval: {{ .Values.monitoring.interval }}
+      scrapeTimeout: 10s # the page also asks Postgres and Redis (orders, queue length), so it isn't instant
+{{- end }}
