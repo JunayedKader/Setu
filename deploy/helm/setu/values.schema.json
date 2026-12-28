@@ -53,6 +53,17 @@
         }
       }
     },
+    "monitoring": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "interval": {
+          "$comment": "A Prometheus duration in seconds or minutes, e.g. 30s.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]*[sm]$"
+        }
+      }
+    },
     "web": {
       "type": "object",
       "properties": {

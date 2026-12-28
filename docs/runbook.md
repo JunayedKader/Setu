@@ -206,6 +206,24 @@ make argocd                                 # Argo CD + root app; everything els
   and the app user had no password (Open issues in PLAN.md). Fix: delete the pod; then set the password from
   `setu-db-app` (`ALTER ROLE setu PASSWORD …`, piped into `psql`, never printed).
 
+### Monitoring (Phase 16)
+
+Prometheus + Grafana (`setu-gitops/apps/monitoring.yaml`) run on the second server only. Without it their pods stay
+`Pending`; the shop is not affected.
+
+```bash
+make grafana-password     # user: admin
+make grafana-ui           # http://localhost:3000
+make prometheus-ui        # http://localhost:9090  → Status → Target health: every target should be UP
+```
+
+- **No shop numbers:** in Target health look for `serviceMonitor/staging/setu-web`. Missing: `monitoring.enabled` is off in
+  `apps/setu-staging.yaml`. There but DOWN: read the error next to it (400 = Django refused the pod's IP as `Host`).
+- **New Grafana password:** `make seal-grafana`, commit `setu-gitops`, then on the server
+  `kubectl -n monitoring rollout restart deploy/monitoring-grafana`.
+- **Upgrade:** `apps/monitoring.yaml` and `apps/prometheus-crds.yaml` together (same operator version in both charts).
+- History is kept for 3 days, on the second server's disk: it's gone when that server is terminated.
+
 ### Backups of the cluster's keys
 
 `make sealing-key-backup` (Sealed Secrets) and the CA (`kubectl -n cert-manager get secret setu-local-ca -o yaml`
