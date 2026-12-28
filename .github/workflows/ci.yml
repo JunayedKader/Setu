@@ -490,9 +490,26 @@ jobs:
         with:
           version: "0.13.10"
           python-version: "3.13"   # same Python as the WSL control node (uv tool install)
-      - name: Install the pinned Ansible collections
-        working-directory: deploy/ansible
-        run: uvx --from ansible-core==2.22.1 ansible-galaxy collection install -r requirements.yml
+      # From the collection's GitHub repo, not from Ansible Galaxy: Galaxy was down for more than a day (2026-12-26,
+      # HTTP 503) and every PR went red. Pinned to the commit of the release tag, which can't be moved like a tag.
+      # --offline --no-deps: otherwise ansible-galaxy still asks Galaxy about its one dependency
+      # (community.library_inventory_filtering_v1, for inventory plugins), which our playbook doesn't use.
+      # The version check keeps this commit and requirements.yml (used by `make cluster`) in step.
+      - name: Install the pinned Ansible collection
+        env:
+          COLLECTION_SHA: cc761228a823927e5e9e85a6d8b0683aa0269ddd # community.general 14.1.0
+        run: |
+          src="$RUNNER_TEMP/community.general"
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 https://github.com/ansible-collections/community.general.git "$COLLECTION_SHA"
+          git -C "$src" checkout -q FETCH_HEAD
+          want=$(grep -oP '^\s+version: "\K[^"]+' deploy/ansible/requirements.yml)
+          have=$(grep -oP '^version: \K\S+' "$src/galaxy.yml")
+          if [ "$want" != "$have" ]; then
+            echo "::error::requirements.yml wants community.general $want, but COLLECTION_SHA is $have. Update both."
+            exit 1
+          fi
+          uvx --from ansible-core==2.22.1 ansible-galaxy collection install --offline --no-deps "$src"
       - name: ansible-lint (production profile)
         run: make ansible-lint
 
@@ -572,6 +589,14 @@ jobs:
           helm template setu deploy/helm/setu -n staging \
             -f deploy/helm/setu/values-staging.yaml --set secrets.create=false \
             --set host=staging-1-2-3-4.sslip.io > /tmp/app.yaml
+          # Phase 16: the ServiceMonitor is off by default (a cluster without its type refuses the install) and one
+          # switch turns it on.
+          if grep -q "^kind: ServiceMonitor" /tmp/app.yaml; then
+            echo "ServiceMonitor rendered although monitoring.enabled is false"; exit 1
+          fi
+          helm template setu deploy/helm/setu -n staging \
+            -f deploy/helm/setu/values-staging.yaml --set secrets.create=false --set monitoring.enabled=true \
+            --set host=staging-1-2-3-4.sslip.io | grep -q "^kind: ServiceMonitor"
           if grep -q "^kind: Secret" /tmp/data.yaml /tmp/app.yaml; then
             echo "A chart rendered a Secret although create=false"; exit 1
           fi

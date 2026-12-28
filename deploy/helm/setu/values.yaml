@@ -109,6 +109,12 @@ migrate:
     limits:
       memory: 256Mi
 
+# Prometheus visits the web pods' /metrics (Phase 16, templates/servicemonitor.yaml). Needs the Prometheus operator's
+# types in the cluster, so it's switched on where they are installed: apps/setu-staging.yaml in setu-gitops.
+monitoring:
+  enabled: false
+  interval: 30s
+
 # Smoke test after every deploy (Phase 15, templates/smoke-test.yaml): five requests through the gateway.
 smokeTest:
   enabled: true

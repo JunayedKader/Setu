@@ -13,6 +13,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
   between the nodes, only from their private IPs). Not run on real servers yet.
 - **"order placed" log line** with the order number and payment method, written after commit and carrying the request
   and trace IDs. No customer data.
+- **ServiceMonitor for the web pods** (chart value `monitoring.enabled`, off by default): Prometheus visits every pod's
+  `/metrics` each 30 s. Prometheus and Grafana themselves are installed from `setu-gitops`.
+- `make grafana-ui`, `make prometheus-ui` (SSH tunnels), `make grafana-password`, `make seal-grafana`.
 - Runbook: CPU credits (how to recognise, fix and avoid the 2026-12-25 outage), the two-node cluster, and why an
   instance must never be stopped in this AWS account.
 
