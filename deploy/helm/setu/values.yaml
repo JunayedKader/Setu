@@ -114,6 +114,14 @@ migrate:
 monitoring:
   enabled: false
   interval: 30s
+  # The pod that counts Celery's tasks (templates/task-metrics.yaml).
+  taskMetrics:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 96Mi
+      limits:
+        memory: 192Mi
 
 # Smoke test after every deploy (Phase 15, templates/smoke-test.yaml): five requests through the gateway.
 smokeTest:

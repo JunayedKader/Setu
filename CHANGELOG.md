@@ -15,6 +15,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
   and trace IDs. No customer data.
 - **ServiceMonitor for the web pods** (chart value `monitoring.enabled`, off by default): Prometheus visits every pod's
   `/metrics` each 30 s. Prometheus and Grafana themselves are installed from `setu-gitops`.
+- **Task metrics** (same switch): a small pod counts the background tasks that succeed, fail and retry, and how long
+  they take (`config/observability/task_metrics.py`). Our own instead of the celery-exporter image, which has critical
+  vulnerabilities and no newer version. The dashboard "Setu shop" is in `setu-gitops`.
 - `make grafana-ui`, `make prometheus-ui` (SSH tunnels), `make grafana-password`, `make seal-grafana`.
 - Runbook: CPU credits (how to recognise, fix and avoid the 2026-12-25 outage), the two-node cluster, and why an
   instance must never be stopped in this AWS account.

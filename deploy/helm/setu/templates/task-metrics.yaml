@@ -1,0 +1,86 @@
+{{- /*
+task-metrics (Phase 16): tells Prometheus how the background tasks are doing: how many succeed, fail and retry, and how
+long they take. setu_celery_queue_depth can't say that; it only counts what is still waiting.
+
+The worker announces every task through Redis (`--task-events` in worker.yaml). This pod listens, counts, and shows the
+counts on its own /metrics page. Same image as the shop: config/observability/task_metrics.py, which also says why we
+don't use the ready-made celery-exporter.
+*/ -}}
+{{- if .Values.monitoring.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: setu-task-metrics
+  labels:
+    {{- include "setu.labels" (dict "root" $ "component" "task-metrics") | nindent 4 }}
+  annotations:
+    # Argo CD: with the worker, after the migration Job (wave 1). Helm ignores it.
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: 1 # never 2: each would count every task, and the totals would double
+  strategy:
+    type: Recreate # for the same reason, not even two during an upgrade
+  selector:
+    matchLabels:
+      {{- include "setu.selector" (dict "root" $ "component" "task-metrics") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "setu.labels" (dict "root" $ "component" "task-metrics") | nindent 8 }}
+      annotations:
+        {{- include "setu.configChecksums" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: 10 # nothing to finish
+      containers:
+        - name: task-metrics
+          image: {{ include "setu.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [python, -m, config.observability.task_metrics]
+          envFrom:
+            {{- include "setu.appEnvFrom" . | nindent 12 }}
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: setu-task-metrics
+            {{- include "setu.appEnv" . | nindent 12 }}
+          ports:
+            - name: metrics
+              containerPort: 9808
+          # No liveness probe: if the program dies, the container ends and Kubernetes restarts it. Lost connections to
+          # Redis it repairs by itself.
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            periodSeconds: 10
+            timeoutSeconds: 3
+          securityContext:
+            {{- include "setu.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.monitoring.taskMetrics.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+# PodMonitor: like a ServiceMonitor, but it finds the pod by its own labels. Nothing else talks to this pod, so it needs
+# no Service.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: setu-task-metrics
+  labels:
+    {{- include "setu.labels" (dict "root" $ "component" "task-metrics") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "setu.selector" (dict "root" $ "component" "task-metrics") | nindent 6 }}
+  podMetricsEndpoints:
+    - port: metrics
+      interval: {{ .Values.monitoring.interval }}
+{{- end }}
