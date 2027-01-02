@@ -2,6 +2,7 @@
 ORD-9 return window, and the email each transition sends (NTF-1, locmem backend)."""
 
 import itertools
+import re
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -413,8 +414,9 @@ class TestEmails:
         assert "Subtotal: ৳2,000" in body
         assert "Shipping: ৳60" in body
         assert "Total: ৳2,060" in body
-        link = f"http://testserver/orders/link/{links.make_token(order.number)}/"
-        assert link in body
+        # Read the link instead of making a second one: it contains the second it was made.
+        [token] = re.findall(r"http://testserver/orders/link/([^/\s]+)/", body)
+        assert links.number_from_token(token) == order.number
 
     def test_cod_order_placed_email(
         self, django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks

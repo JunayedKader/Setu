@@ -177,9 +177,11 @@ class TestGuestLink:
     def test_guest_cancels_through_the_link(self, client: Client) -> None:
         order = _place(method="cod")
 
-        response = client.post(self._url(order, "cancel/"))
+        url = self._url(order)  # made once: the link contains the second it was made
 
-        assert response["Location"] == self._url(order)
+        response = client.post(f"{url}cancel/")
+
+        assert response["Location"] == url
         order.refresh_from_db()
         assert order.status == S.CANCELLED
         assert order.status_events.last().actor == "guest"  # type: ignore[union-attr]
