@@ -28,9 +28,13 @@ metadata:
     # Argo CD (Phase 15): wave 2, after the migration Job (wave 1) has succeeded. Helm ignores it.
     argocd.argoproj.io/sync-wave: "2"
 spec:
+  {{- if not .Values.web.autoscaling.enabled }}
   replicas: {{ .Values.web.replicas }}
+  {{- end }}
+  # With the autoscaler on (web-hpa.yaml) the number is left out: the autoscaler owns it. If Git said "2" as well, Argo CD
+  # would undo every scale-up within seconds.
   # Rolling upgrade: start one extra new pod (maxSurge 1) and remove an old one only after a new one is Ready
-  # (maxUnavailable 0). Capacity never drops below `replicas` during an upgrade.
+  # (maxUnavailable 0). Capacity never drops below the current number of pods during an upgrade.
   strategy:
     type: RollingUpdate
     rollingUpdate:

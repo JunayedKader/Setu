@@ -24,6 +24,17 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
+      # Run on the monitoring server if there is one (Phase 16), so k6 doesn't take CPU away from the shop it measures.
+      # `preferred`, not `required`: on a cluster with one server it still runs, next to the shop.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - {key: setu.io/role, operator: In, values: [monitoring]}
+      tolerations:
+        - {key: setu.io/dedicated, operator: Equal, value: monitoring, effect: NoSchedule}
       securityContext:
         runAsNonRoot: true
         runAsUser: 12345 # the k6 image's own user

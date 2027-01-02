@@ -6,6 +6,14 @@ image:
 
 environment: staging
 
+web:
+  autoscaling:
+    enabled: true
+  resources:
+    requests:
+      # The autoscaler measures against this number: a third pod comes when the pods use more than 140m (70 %) each.
+      cpu: 200m
+
 config:
   # HSTS off while the certificate is self-signed. With HSTS on, browsers refuse to show the "continue anyway"
   # button on certificate errors, so nobody could open staging at all. Back to the 1-year default (prod.py) once
