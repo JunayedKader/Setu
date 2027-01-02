@@ -33,6 +33,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 - **Helm chart:** web, worker and beat rendered two `env:` blocks per container, so the first (`OTEL_SERVICE_NAME`) was
   dropped silently.
 - Comment in `argocd-root.yaml`: deleting a file from `apps/` doesn't delete what the app installed.
+- **Argo CD on a new server** ran out of memory while installing monitoring: it now renders one chart at a time, and the
+  controller and repo server have higher limits.
 - Health checks no longer create traces. Each database and Redis call they made became a trace of its own.
 
 #### Security
