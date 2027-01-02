@@ -73,7 +73,14 @@ podSecurityContext:
 web:
   # Two pods, so one can be replaced while the other serves (rolling upgrade, step 8). Each runs
   # GUNICORN_WORKERS processes.
+  # Ignored while autoscaling is on.
   replicas: 2
+  # Autoscaler (Phase 16, templates/web-hpa.yaml). Off by default: an environment switches it on for itself.
+  autoscaling:
+    enabled: false
+    minReplicas: 2 # never fewer, for the same reason as `replicas`
+    maxReplicas: 4
+    targetCPUPercent: 70 # of resources.requests.cpu below, averaged over the pods
   resources:
     requests:
       cpu: 100m

@@ -67,7 +67,17 @@
     "web": {
       "type": "object",
       "properties": {
-        "replicas": {"type": "integer", "minimum": 1}
+        "replicas": {"type": "integer", "minimum": 1},
+        "autoscaling": {
+          "$comment": "JSON Schema can't compare two values, so Kubernetes itself refuses maxReplicas < minReplicas.",
+          "type": "object",
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "minReplicas": {"type": "integer", "minimum": 1},
+            "maxReplicas": {"type": "integer", "minimum": 1},
+            "targetCPUPercent": {"type": "integer", "minimum": 1, "maximum": 100}
+          }
+        }
       }
     }
   }

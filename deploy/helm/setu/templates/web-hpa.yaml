@@ -1,0 +1,58 @@
+{{- /*
+HorizontalPodAutoscaler (Phase 16): more web pods when they're busy, fewer when they're quiet.
+
+Every 15 s Kubernetes asks metrics-server (part of k3s) how much CPU the web pods use and compares it with what they
+REQUESTED (web.resources.requests.cpu), not with the size of the server:
+
+  wanted pods = running pods × (CPU used / CPU requested) / target, rounded up
+
+Example: 2 pods that request 200m and use 210m each are at 105 %. Target 70 %: 2 × 105 / 70 = 3 pods.
+
+The autoscaler adds pods, not servers. A pod that fits on no server stays Pending.
+
+Only web: the worker's work waits in a queue, so its CPU doesn't say how far behind it is (queue length would, with a
+tool like KEDA). Beat must always be exactly one.
+*/ -}}
+{{- with .Values.web.autoscaling }}
+{{- if .enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: setu-web
+  labels:
+    {{- include "setu.labels" (dict "root" $ "component" "web") | nindent 4 }}
+  annotations:
+    # Argo CD: same wave as the Deployment it controls.
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: setu-web
+  minReplicas: {{ .minReplicas }}
+  maxReplicas: {{ .maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .targetCPUPercent }}
+  behavior:
+    # Up: react at once, but one pod at a time. Starting a pod costs CPU too, and our servers are small.
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 30
+    # Down: only after 5 quiet minutes, then one pod a minute. Without the wait, a load that comes and goes would make
+    # the number of pods jump up and down.
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+{{- end }}
+{{- end }}

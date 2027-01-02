@@ -282,6 +282,27 @@ kubectl -n kube-system logs deploy/traefik --since=5m   # gateway access log (Cl
 On the server (`ssh -i ~/.ssh/setu_ec2 ubuntu@$SETU_NODE_IP`): `export KUBECONFIG=~/.kube/config` first;
 `sudo k3s crictl ps` shows the containers as containerd sees them.
 
+### Autoscaling (web) — Phase 16
+
+Staging runs 2 to 4 web pods. The HorizontalPodAutoscaler (`deploy/helm/setu/templates/web-hpa.yaml`) adds one when the
+pods use more than 70 % of the CPU they request, and removes one a minute after 5 quiet minutes.
+
+```bash
+kubectl -n staging get hpa setu-web --watch         # CPU used / target, and the number of pods, live
+kubectl -n staging describe hpa setu-web            # why it did, or didn't, scale: read Conditions and Events
+kubectl -n staging get pods -l app.kubernetes.io/component=web -o wide
+make load-k8s SCRIPT=scale.js                       # the load test that makes it scale (~13 min)
+```
+
+| You see | It means | Do |
+|---|---|---|
+| `cpu: <unknown>/70%` | no CPU numbers yet: normal for about a minute after an install | longer: `kubectl top pods -n staging`, then the logs of `metrics-server` in `kube-system` |
+| a new pod stays `Pending` | no server has enough unrequested CPU or memory | `kubectl describe pod <pod>` names what is missing. Add a server or lower `maxReplicas` |
+| 4 pods and still above 70 % | the maximum is reached | more servers, then a higher `maxReplicas`. More pods on a full server don't help |
+
+Change the limits in Git (`web.autoscaling` in `values-staging.yaml`), not with `kubectl scale`: the autoscaler sets the
+number again within seconds.
+
 ### Roll back (Helm)
 
 ```bash

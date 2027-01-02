@@ -228,7 +228,7 @@ CNPG_CHART_REPO := https://cloudnative-pg.github.io/charts
 CNPG_CHART_VER  := 0.29.2
 # Remote shell snippet: wait until Job $$J has finished, successfully OR not. (`kubectl wait
 # --for=condition=complete` alone waits until its timeout when the Job fails: a failed Job never completes.)
-JOB_WAIT        := for i in $$(seq 1 200); do \
+JOB_WAIT        := for i in $$(seq 1 400); do \
                      kubectl -n $(ENV) get job $$J -o jsonpath="{.status.conditions[*].type}" | grep -qE "Complete|Failed" && break; \
                      sleep 3; done
 
@@ -428,6 +428,7 @@ data: deploy-sync ## Install/upgrade Postgres, Redis and SeaweedFS in namespace 
 # k6 inside the cluster against ENV's hostname (deploy/k8s/load/k6-job.yaml).
 #   make load-k8s SCRIPT=rollout.js   zero-downtime test: 0 failed requests allowed
 #   make load-k8s SCRIPT=load.js      SPEC p95 test (50 users, ~5 min)
+#   make load-k8s SCRIPT=scale.js     autoscaling test: pods are added and removed (~13 min)
 SCRIPT ?= smoke.js
 load-k8s: deploy-sync ## Run a k6 script from tests/load inside the cluster (SCRIPT=..., ENV=...)
 	$(REMOTE_SSH) '$(REMOTE_ENV); J=k6-$$(date +%s); \
