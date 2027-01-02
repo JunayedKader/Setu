@@ -36,6 +36,10 @@ configs:
     # HTTP inside the tunnel is fine and avoids a second certificate warning.
     # (Alternative not taken: an HTTPRoute on the public gateway: the admin UI would face the internet.)
     server.insecure: true
+    # Render one chart at a time. By default the repo server runs a `helm` process for every Application at once, up to
+    # 150 MB each: on a new server the four monitoring charts together killed it again and again (2027-01-02).
+    # One after another is a little slower and needs far less memory.
+    reposerver.parallelism.limit: "1"
   cm:
     # How often Argo CD re-reads Git when nothing tells it to. Default 120 s (+ up to 60 s jitter). A GitHub
     # webhook would make syncs instant, but it needs the UI/API reachable from the internet, which we avoid.
@@ -88,14 +92,15 @@ configs:
 # Measured idle sizes on this node are noted after `make argocd`; these numbers leave room for a sync.
 
 # The application controller: compares Git with the cluster and applies the difference. The busiest part: it
-# keeps a cache of every object in the cluster in memory.
+# keeps a cache of every object in the cluster in memory. 512Mi was enough until Phase 16: installing the large
+# Prometheus types together with the other platform tools killed it on a new server.
 controller:
   resources:
     requests:
       cpu: 100m
       memory: 256Mi
     limits:
-      memory: 512Mi
+      memory: 768Mi
 
 # The repo server: clones the Git repos and renders the manifests (runs `helm template` for our charts). Memory
 # spikes while rendering, so it gets the second-largest limit.
@@ -105,7 +110,7 @@ repoServer:
       cpu: 50m
       memory: 128Mi
     limits:
-      memory: 384Mi
+      memory: 640Mi
 
 # The API server + web UI (and the `argocd` CLI talks to it).
 server:
