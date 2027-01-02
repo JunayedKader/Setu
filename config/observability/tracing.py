@@ -20,6 +20,14 @@ SDK reads itself (e.g. OTEL_TRACES_SAMPLER=parentbased_traceidratio, OTEL_TRACES
 
 import logging
 import os
+from typing import TYPE_CHECKING
+from urllib.request import Request
+
+from config.observability.redact import hide_secret_links, without_query
+
+if TYPE_CHECKING:
+    from django.http import HttpRequest
+    from opentelemetry.trace import Span, TracerProvider
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +36,35 @@ _done = False
 
 def endpoint() -> str:
     return os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
+
+
+def _hide_in_request(span: "Span", request: "HttpRequest") -> None:
+    # The library records the whole address. Keep the path, without secret links or the query.
+    span.set_attribute("http.target", hide_secret_links(request.path))
+    # Behind some web servers it also fills http.url (Gunicorn: no; Django's test client: yes).
+    url = (getattr(span, "attributes", None) or {}).get("http.url")
+    if url:
+        span.set_attribute("http.url", hide_secret_links(without_query(str(url))))
+
+
+def _hide_in_outgoing_call(span: "Span", request: Request) -> None:
+    span.set_attribute("http.url", without_query(request.full_url))
+
+
+def instrument_http(provider: "TracerProvider") -> None:
+    """Trace incoming requests and outgoing calls, without the secrets in their addresses."""
+    from opentelemetry.instrumentation.django import DjangoInstrumentor
+    from opentelemetry.instrumentation.urllib import URLLibInstrumentor
+
+    # DjangoInstrumentor adds its middleware to settings.MIDDLEWARE, so it must run before Django
+    # builds the WSGI handler (config/wsgi.py calls setup() first). Probe paths are skipped:
+    # they'd be most of the spans and tell us nothing.
+    DjangoInstrumentor().instrument(
+        tracer_provider=provider,
+        excluded_urls="healthz,readyz,metrics",
+        request_hook=_hide_in_request,
+    )
+    URLLibInstrumentor().instrument(tracer_provider=provider, request_hook=_hide_in_outgoing_call)
 
 
 def setup(default_service_name: str) -> bool:
@@ -44,10 +81,8 @@ def setup(default_service_name: str) -> bool:
     from opentelemetry import trace
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     from opentelemetry.instrumentation.celery import CeleryInstrumentor
-    from opentelemetry.instrumentation.django import DjangoInstrumentor
     from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
     from opentelemetry.instrumentation.redis import RedisInstrumentor
-    from opentelemetry.instrumentation.urllib import URLLibInstrumentor
     from opentelemetry.sdk.resources import SERVICE_NAME, Resource
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -59,14 +94,10 @@ def setup(default_service_name: str) -> bool:
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
     trace.set_tracer_provider(provider)
 
-    # DjangoInstrumentor adds its middleware to settings.MIDDLEWARE, so it must run before Django
-    # builds the WSGI handler (config/wsgi.py calls setup() first). Probe paths are skipped:
-    # they'd be most of the spans and tell us nothing.
-    DjangoInstrumentor().instrument(excluded_urls="healthz,readyz,metrics")
+    instrument_http(provider)
     # No SQL commenter: it would change every query's text (and Postgres' statement stats).
     PsycopgInstrumentor().instrument(enable_commenter=False)
     RedisInstrumentor().instrument()
     CeleryInstrumentor().instrument()  # type: ignore[no-untyped-call]  # untyped upstream
-    URLLibInstrumentor().instrument()
     logger.info("tracing on", extra={"service": service, "otlp_endpoint": endpoint()})
     return True

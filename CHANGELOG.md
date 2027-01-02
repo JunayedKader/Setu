@@ -33,6 +33,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One section pe
 - **Helm chart:** web, worker and beat rendered two `env:` blocks per container, so the first (`OTEL_SERVICE_NAME`) was
   dropped silently.
 - Comment in `argocd-root.yaml`: deleting a file from `apps/` doesn't delete what the app installed.
+- Health checks no longer create traces. Each database and Redis call they made became a trace of its own.
+
+#### Security
+- **Secret links are hidden in logs and traces** (`config/observability/redact.py`): the token in email confirmation,
+  password-reset and guest order links is written as `***`. Outgoing calls are traced without their query string, which
+  can hold the payment provider's password. Found while testing Tempo locally, before any log or trace was collected.
 
 ### Phase 15 — GitOps (Argo CD) + secrets
 
