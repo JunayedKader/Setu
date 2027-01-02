@@ -7,7 +7,8 @@
   This replaces Gunicorn's access log, which can't carry the request ID.
 
 Probe and scrape paths (/healthz, /readyz, /metrics) are not logged: Kubernetes calls them every
-few seconds and they'd drown the real traffic. They still get a request ID.
+few seconds and they'd drown the real traffic. They still get a request ID. Their database and Redis
+calls aren't traced either: each would show up in Tempo as a trace of its own.
 """
 
 import logging
@@ -15,6 +16,7 @@ import time
 from collections.abc import Callable
 
 from django.http import HttpRequest, HttpResponse
+from opentelemetry.instrumentation.utils import suppress_instrumentation
 
 from config.observability import context
 
@@ -34,7 +36,11 @@ class RequestIdMiddleware:
         try:
             # Django turns exceptions from views and inner middleware into a 500 response before
             # it gets here, so the line below is written for errors too.
-            response = self.get_response(request)
+            if request.path in QUIET_PATHS:
+                with suppress_instrumentation():
+                    response = self.get_response(request)
+            else:
+                response = self.get_response(request)
             response["X-Request-ID"] = rid
             if request.path not in QUIET_PATHS:
                 logger.info(

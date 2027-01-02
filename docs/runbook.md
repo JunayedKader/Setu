@@ -449,6 +449,9 @@ docker compose logs web worker | grep '"level": "ERROR"'
   `/metrics`) aren't logged.
 - Celery task lines carry `task_id` and `task_name`. Task arguments are never logged: email tasks carry reset
   links.
+- Tokens in links are written as `***` (`/orders/link/***/`), in logs and in traces. A new link with a token must be
+  added to `config/observability/redact.py`; a test fails if it's missing. One exception: without a mail server the
+  worker prints whole emails, links included, to its own log. Alloy doesn't send those lines to Loki.
 
 ### Metrics
 `/metrics` (Prometheus format) answers only inside the network. nginx returns 404 for it.

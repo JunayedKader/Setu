@@ -17,6 +17,7 @@ from typing import Any
 from opentelemetry import trace
 
 from config.observability import context
+from config.observability.redact import hide_secret_links
 
 # Attributes every LogRecord has; anything else on a record came from `extra={…}`.
 _STANDARD = set(vars(logging.LogRecord("", 0, "", 0, "", None, None))) | {
@@ -33,7 +34,13 @@ _STANDARD = set(vars(logging.LogRecord("", 0, "", 0, "", None, None))) | {
 # Extras never written. Celery attaches `data` (the task's args and kwargs) to its "Task …
 # succeeded/retry" records; kwargs can hold secrets, e.g. a password-reset link in an email task.
 # The message already names the task and its ID.
-_DROPPED = {"data"}
+# Django attaches `request` to its 4xx/5xx records: the address with its query string (what someone
+# searched for, for example). The message already has the path.
+_DROPPED = {"data", "request"}
+# What the worker prints. Without a mail server that is the emails themselves (console backend), and
+# on staging this log is the only place to read a confirmation or reset link. Alloy doesn't send
+# these lines to Loki (setu-gitops, apps/alloy.yaml).
+_PRINTED = "celery.redirected"
 
 
 class ContextFilter(logging.Filter):
@@ -74,7 +81,9 @@ class JsonFormatter(logging.Formatter):
         if record.stack_info:
             line["stack"] = self.formatStack(record.stack_info)
         # default=str: an odd extra (a datetime, a Decimal) never breaks logging.
-        return json.dumps(line, default=str, ensure_ascii=False)
+        text = json.dumps(line, default=str, ensure_ascii=False)
+        # On the finished line, so it covers every logger, Django's and Gunicorn's too.
+        return text if record.name == _PRINTED else hide_secret_links(text)
 
 
 def logging_config(*, log_format: str, level: str) -> dict[str, Any]:
